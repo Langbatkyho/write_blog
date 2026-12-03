@@ -30,10 +30,8 @@ def _compact_workflow(workflow: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _compact_skills(
-    skills: dict[str, dict[str, Any]]
-) -> dict[str, dict[str, Any]]:
-    relevant = {
+COMPACT_SKILL_KEYS = frozenset(
+    {
         "name",
         "purpose",
         "identity",
@@ -43,8 +41,14 @@ def _compact_skills(
         "supreme_rule",
         "output",
     }
+)
+
+
+def _compact_skills(
+    skills: dict[str, dict[str, Any]]
+) -> dict[str, dict[str, Any]]:
     return {
-        stage_id: {key: value for key, value in skill.items() if key in relevant}
+        stage_id: {key: value for key, value in skill.items() if key in COMPACT_SKILL_KEYS}
         for stage_id, skill in skills.items()
     }
 

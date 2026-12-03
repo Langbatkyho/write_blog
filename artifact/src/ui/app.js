@@ -21,6 +21,9 @@ import { buildRunMarkdown, collectFinalOutputs } from "../core/outputs.js";
 import { countWords } from "../core/parser.js";
 import { createRunRepository } from "../core/repository.js";
 import { newRunId, restoreRun } from "../core/run_record.js";
+import { bundleWithPatch } from "../core/style_patch.js";
+import { $, h } from "./dom.js";
+import { createPatchPanel } from "./patch_panel.js";
 
 const AGENTS = {
   story_architect: ["Câu chuyện", "Điều gì thật sự đã xảy ra?"],
@@ -64,7 +67,6 @@ const DRAFT_KEY = "mindful-blog-workflow:draft:v1";
 const SETTINGS_KEY = "mindful-blog-workflow:model-settings:v1";
 const STORE_TIMEOUT_MS = 10000;
 
-const $ = (id) => document.getElementById(id);
 const state = {
   bundle: null,
   client: null,
@@ -101,6 +103,21 @@ const state = {
   abRenderedKey: null,
 };
 
+const patches = createPatchPanel({
+  state,
+  renderAll,
+  saveFile,
+  dbErrorText,
+  formatWhen,
+  activeModels,
+  selectedLearning,
+  setStyle: (mode, style) => {
+    setMode(mode, style);
+    saveDraft();
+    renderAll();
+  },
+});
+
 function withTimeout(promise, ms) {
   let timer;
   const timeout = new Promise((_, reject) => {
@@ -113,20 +130,6 @@ function dbErrorText(error) {
   return (error && DB_ERROR_TEXT[error.code]) || (error && error.message) || String(error);
 }
 
-function h(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [key, value] of Object.entries(props)) {
-    if (value === null || value === undefined || value === false) continue;
-    if (key === "class") node.className = value;
-    else if (key === "text") node.textContent = value;
-    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
-    else node.setAttribute(key, value === true ? "" : value);
-  }
-  for (const child of children.flat()) {
-    if (child !== null && child !== undefined && child !== false) node.append(child instanceof Node ? child : String(child));
-  }
-  return node;
-}
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1).replace(".", ",")} s`;
 const modelName = (id) => MODEL_NAMES[id] || id;
@@ -196,6 +199,7 @@ function setMode(mode, preferredStyle) {
   select.replaceChildren(...styles.map((style) => h("option", { value: style.slug, text: style.name })));
   select.value = styles.some((style) => style.slug === current) ? current : styles.some((s) => s.slug === "reflective") ? "reflective" : styles[0].slug;
   if (!state.lengthEdited) $("desired-length").value = defaultLength(mode);
+  patches.renderPicker();
   if (!state.run) renderStages();
 }
 
@@ -328,6 +332,7 @@ function renderFinal() {
     h("span", { text: primary.file }),
     h("span", { text: `${primary.words} từ` }),
     h("span", { text: `mục tiêu: ${fields().desiredLength || "không đặt"}` }),
+    state.run.stylePatch ? h("span", { text: `bản vá dùng thử: ${state.run.stylePatch.changes.length} thay đổi` }) : null,
   );
   $("final-text").textContent = primary.text;
   $("reflection").hidden = !reflection;
@@ -377,6 +382,7 @@ function renderAll() {
   renderFinal();
   updateControls();
   renderAb();
+  patches.render();
 }
 
 // --- Chạy -------------------------------------------------------------------
@@ -539,8 +545,9 @@ async function openRun(id) {
       return;
     }
     const { run, resumable, problems } = restoreRun(state.bundle, data.runDoc, data.stageDocs);
-    run.readOnly = !resumable;
-    run.problems = problems;
+    const patchProblem = patches.runProblem(run);
+    run.readOnly = !resumable || Boolean(patchProblem);
+    run.problems = patchProblem ? [...problems, patchProblem] : problems;
     resetLearningState();
     try {
       state.productionLoaded = await withTimeout(state.repo.loadProduction(id), STORE_TIMEOUT_MS);
@@ -605,6 +612,7 @@ function startRun(event) {
   state.run.buildId = state.buildInfo.build_id || null;
   state.run.models = activeModels();
   state.run.modelProfile = modelProfile(state.bundle, state.settings);
+  state.run.stylePatch = patches.patchForNewRun();
   resetLearningState();
   state.live = {};
   state.open.clear();
@@ -689,6 +697,7 @@ async function copyDraft() {
 // --- Bản cuối và learning loop ---------------------------------------------
 
 function resetLearningState() {
+  patches.reset();
   state.productionForRun = null;
   state.productionLoaded = null;
   state.productionSaved = null;
@@ -795,7 +804,7 @@ async function learn(offline) {
   try {
     const saveProblem = state.repo && state.run.persisted && text !== state.productionSaved ? await persistProduction(text) : null;
     const session = await runLearning({
-      bundle: withModels(state.bundle, activeModels()),
+      bundle: bundleWithPatch(withModels(state.bundle, activeModels()), state.run.stylePatch || null),
       run: state.run,
       productionBlog: text,
       client: state.client,
@@ -826,7 +835,7 @@ async function learn(offline) {
         session.status === "completed"
           ? offline
             ? "Đã so sánh offline. Đây chỉ là thống kê và câu hỏi chẩn đoán, chưa phải kết luận."
-            : "Đã xong vòng học. Đọc gợi ý, rồi tự quyết định sửa skill trong repo."
+            : 'Đã xong vòng học. Đọc gợi ý; bấm "Đề xuất cập nhật style" nếu muốn chuyển thành bản vá để duyệt.'
           : session.status === "cancelled"
             ? "Đã dừng vòng học."
             : `Vòng học lỗi: ${ERROR_TEXT[session.error_code] || session.error}`;
@@ -842,8 +851,12 @@ async function learn(offline) {
   }
 }
 
+function selectedLearning() {
+  return state.learnings.find((item) => item.id === state.learningSelected) || state.learnings[0] || null;
+}
+
 function downloadLearning() {
-  const session = state.learnings.find((item) => item.id === state.learningSelected) || state.learnings[0];
+  const session = selectedLearning();
   if (!session || !session.report) return;
   const header = `<!-- mode: ${session.mode} | style: ${session.style} | run: ${session.run_id || ""} | learning: ${session.id} | ${session.kind} -->`;
   const body = [
@@ -876,7 +889,7 @@ function activeModels() {
 
 /** Bundle cho một run: run giữ bảng model lúc tạo, để chạy lại/chạy tiếp vẫn đúng cấu hình đó. */
 function runBundle(run) {
-  return withModels(state.bundle, run?.models || activeModels());
+  return bundleWithPatch(withModels(state.bundle, run?.models || activeModels()), run?.stylePatch || null);
 }
 
 function settingsSections() {
@@ -1365,6 +1378,7 @@ async function connectClaude() {
     loadHistory();
     loadSettings();
     loadAbSessions();
+    patches.load();
     return;
   }
   const [sample, downloads, db, user] = await Promise.all(["sample", "downloads", "db", "user"].map((name) => window.claude.use(name)));
@@ -1386,6 +1400,7 @@ async function connectClaude() {
   loadHistory();
   loadSettings();
   loadAbSessions();
+  patches.load();
 }
 
 function boot() {
@@ -1451,8 +1466,11 @@ function boot() {
   $("learn-offline").addEventListener("click", () => learn(true));
   $("learning-select").addEventListener("change", (event) => {
     state.learningSelected = event.target.value;
+    patches.reset();
     renderLearning();
+    patches.render();
   });
+  patches.bind();
   $("download-learning").addEventListener("click", downloadLearning);
   $("download-zip").addEventListener("click", downloadZip);
   $("download-final").addEventListener("click", downloadFinalBlog);

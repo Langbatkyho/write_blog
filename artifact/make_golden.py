@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import sys
 import warnings
 from pathlib import Path
@@ -25,6 +26,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from engine.learning import (  # noqa: E402
+    _compact_skills,
     build_learning_prompt,
     build_offline_learning_report,
     build_offline_tuning_suggestions,
@@ -41,6 +43,8 @@ from engine.parser import (  # noqa: E402
     truncate_words,
 )
 from engine.utils import load_yaml, read_text, resolve_path  # noqa: E402
+from engine.voice_lab.compiler import stable_skill_hash  # noqa: E402
+from artifact import build_bundle as bb  # noqa: E402
 from engine.voice_lab.calibration import DEFAULT_CONTENT_BRIEF  # noqa: E402
 from engine.voice_lab.compiler import compile_style  # noqa: E402
 from engine.voice_lab.models import (  # noqa: E402
@@ -822,6 +826,123 @@ def golden_voicelab_flow() -> Dict[str, Any]:
     return out
 
 
+YAML_FUZZ_STRINGS = [
+    "", " ", "a", "true", "True", "yes", "no", "on", "null", "~", "Null", "1", "-1", "0o7", "012", "0x1F", "1_000",
+    "1.5", ".5", "1e3", "1.0e+3", ".inf", "-.Inf", ".nan", "1:30", "2026-12-03", "2026-12-3 10:00:00", "<<",
+    "true\n", "- a", "-a", "? x", "?x", ": x", "a: b", "a:b", "a #b", "a#b", "#x", "@x", "`x", "'q'", "\"d\"",
+    "x'y", "[a]", "a, b", "{a}", "---", "...x", "a\nb", "a\n\nb", "\na", "a\n", " a", "a ", "a \nb", "a\n b",
+    "tab\tin", "bell\x07", "nbsp\xa0x", "zw\u200bx", "bom\ufeffx", "line\u2028sep", "nel\x85x", "emoji 🌿 ok",
+    "Tiếng Việt có dấu: ổn định", "ký tự 'nháy' và \"kép\"",
+    "word " * 30, "x" * 120, "dài " * 25 + "\n" + "tiếp " * 25, "a" * 85 + " b", "q'" * 50,
+    "\\ backslash", "% percent", "| pipe", "> gt", "* star", "& amp", "! bang", ",comma",
+]
+
+
+def golden_style_patch() -> Dict[str, Any]:
+    from engine import style_patch as sp
+
+    def change(**fields: Any) -> Dict[str, Any]:
+        base = {"file": "a.yaml", "path": [], "op": "replace", "before": None, "value": None, "reason": "r", "source": "s"}
+        base.update(fields)
+        return base
+
+    synthetic = {
+        "a.yaml": {
+            "name": "a",
+            "version": 3.0,
+            "purpose": "Viết rõ.",
+            "rules": ["Một", "Hai", "Ba"],
+            "nested": {"tone": "ấm", "flag": True, "items": [{"text": "x"}], "ratio": 0.5},
+        }
+    }
+    review_cases = [
+        change(file="b.yaml", path=["purpose"]),
+        change(path=[]),
+        change(path=["name"], before="a", value="b"),
+        change(path=["missing", "x"], before="a", value="b"),
+        change(path=["nested", "flag"], before="True", value="b"),
+        change(path=["purpose"], before="Viết", value="b"),
+        change(path=["purpose"], before="Viết rõ.", value=" \n"),
+        change(path=["purpose"], before="Viết rõ.", value="Viết rõ."),
+        change(op="add", path=["rules"], value="Hai"),
+        change(op="add", path=["purpose"], value="x"),
+        change(op="add", path=["nested", "12"], value="x"),
+        change(op="remove", path=["nested", "items", 0], before="x"),
+        change(op="remove", path=["rules", 1], before="Một"),
+        change(path=["rules", 1], before="Hai", value="Hai mới"),
+        change(op="remove", path=["rules", 1], before="Hai"),
+        change(op="add", path=["rules"], value="Bốn"),
+        change(op="add", path=["rules"], value="Bốn"),
+        change(op="add", path=["nested", "new"], value="x"),
+        change(op="add", path=["nested", "new"], value="y"),
+    ] + [change(op="add", path=["rules"], value=f"R{i}") for i in range(6)]
+    apply_case = [
+        change(op="remove", path=["rules", 0], before="Một"),
+        change(path=["rules", 2], before="Ba", value="Ba mới"),
+        change(op="add", path=["rules"], value="Bốn"),
+        change(op="remove", path=["rules", 1], before="Hai"),
+        change(op="add", path=["nested", "pace"], value="chậm\nvừa"),
+    ]
+    patched = sp.apply_changes(synthetic, apply_case)
+
+    # Bản vá trên style thật: dùng cho bundle dùng thử (YAML skill, skill rút gọn, prompt).
+    real_mode, real_style = "deep", "reflective"
+    workflow = _workflow(real_mode)
+    skills = load_workflow_skills(workflow, real_style, real_mode)
+    files = {}
+    order = []
+    for step in workflow["steps"]:
+        path = resolve_step_skill_path(step, real_style, real_mode)
+        files[path.name] = skills[step["id"]]
+        order.append((step["id"], path.name))
+    writer = files["writing_agent.yaml"]
+    real_changes = [
+        change(file="writing_agent.yaml", path=["supreme_rule"], before=writer["supreme_rule"], value="Giữ giọng tác giả: không thêm ý mới.\n"),
+        change(file="editor_agent.yaml", op="add", path=["rules_from_learning"], value="Không thêm emoji cuối bài."),
+    ]
+    real_patched = sp.apply_changes(files, real_changes)
+    patched_skills = dict(skills)
+    for stage_id, name in order:
+        if name in real_patched:
+            patched_skills[stage_id] = real_patched[name]
+    suggestions = "## writing_agent\n- Giữ giọng tác giả.\n- Bỏ {{STYLE}} placeholder giả.\n"
+    prompt = sp.build_style_patch_prompt(
+        mode=real_mode,
+        style=real_style,
+        skill_yaml_by_file=[(name, sp.dump_yaml(files[name])) for _, name in order],
+        suggestions=suggestions,
+    )
+    return {
+        "description": "engine/style_patch.py: review_changes, apply_changes, prompt, YAML skill sau khi vá và yaml.safe_dump cho chuỗi khó.",
+        "synthetic": {"data": synthetic, "float_paths": bb.float_paths(synthetic["a.yaml"])},
+        "review_cases": review_cases,
+        "review_results": sp.review_changes(synthetic, review_cases),
+        "apply_case": apply_case,
+        "apply_yaml": {name: sp.dump_yaml(data) for name, data in patched.items()},
+        "apply_hash": {name: stable_skill_hash(data) for name, data in patched.items()},
+        "real": {
+            "mode": real_mode,
+            "style": real_style,
+            "changes": real_changes,
+            "suggestions": suggestions,
+            "prompt": prompt,
+            "files": sp.patched_file_hashes(files, real_patched),
+            "patched_yaml": {name: sp.dump_yaml(data) for name, data in real_patched.items()},
+            "learning_compact_skills_yaml": sp.dump_yaml(_compact_skills(patched_skills)),
+        },
+        "yaml_fuzz": [
+            {"data": data, "yaml": sp.dump_yaml(data)}
+            for data in (
+                {"s": YAML_FUZZ_STRINGS},
+                # Khóa dạng số nguyên bị object JS xếp lên đầu; bản vá cũng không cho thêm khóa như vậy.
+                {text: index for index, text in enumerate(YAML_FUZZ_STRINGS) if text and not re.fullmatch(r"0|[1-9][0-9]*", text)},
+                {"nested": {"list": [{"k": text, "inner": [text, [text]]} for text in YAML_FUZZ_STRINGS[::7]]}, "empty": [], "map": {}},
+                {"values": [None, True, False, 0, -7, 10**12], "deep": [[["x"]], [{}], [[]]]},
+            )
+        ],
+    }
+
+
 GOLDEN_BUILDERS = {
     "workflow_prompts.json": golden_workflow_prompts,
     "parser_cases.json": golden_parser_cases,
@@ -829,6 +950,7 @@ GOLDEN_BUILDERS = {
     "voicelab_prompts.json": golden_voicelab_prompts,
     "voicelab_logic.json": golden_voicelab_logic,
     "voicelab_flow.json": golden_voicelab_flow,
+    "style_patch.json": golden_style_patch,
 }
 
 

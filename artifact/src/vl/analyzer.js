@@ -11,7 +11,7 @@
 import { pyFind, pyLen, pyRound, pyStrip } from "../core/pycompat.js";
 import { computeProfileConfidence, defaultNewId, dimensionProfile, evidenceClaim, styleProfile, VoiceLabError } from "./models.js";
 import { buildAnalysisPrompt, buildSynthesisPrompt, withResponseSchema } from "./prompts.js";
-import { parseWithSchema, SchemaError } from "./schema.js";
+import { parseWithSchema, SchemaError } from "../core/schema.js";
 
 export const DEFAULT_MAX_PROMPT_BYTES = 256 * 1024;
 const MIN_TOKEN_BUDGET = 1000;

@@ -97,13 +97,19 @@ function fakeClaude(config) {
   const user = { id: async () => "u_test_owner", isOwner: async () => true };
   const sample = async (prompt, options) => {
     const cfg = window.__config;
+    if (prompt.startsWith("Bạn chuyển các gợi ý tinh chỉnh")) {
+      window.__calls.push({ id: "style_patch", model: options.model, effort: options.effort, tier: options.modelTier, cache: options.cache });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const text = "```json\n" + JSON.stringify(cfg.patchProposal || { summary: "Không có gì.", changes: [] }) + "\n```";
+      return { text, truncated: false, modelTierApplied: options.modelTier, modelApplied: options.model };
+    }
     // Learning prompt chứa YAML của workflow (có "- id: ..."), nên nhận diện nó trước.
     const id = prompt.startsWith("Bạn đang chạy learning loop")
       ? "editorial_learning"
       : prompt.startsWith("Chuyển editorial learning report")
         ? "workflow_tuning"
         : /\n- id: (\S+)/.exec(prompt)[1];
-    window.__calls.push({ id, model: options.model, effort: options.effort, tier: options.modelTier, cache: options.cache });
+    window.__calls.push({ id, model: options.model, effort: options.effort, tier: options.modelTier, cache: options.cache, marker: cfg.marker ? prompt.includes(cfg.marker) : null });
     await new Promise((resolve) => setTimeout(resolve, 20));
     if (cfg.failOn === id) throw { code: "rate_limited", message: "Đã chạm giới hạn." };
     if (cfg.holdOn === id && !window.__flag("held")) {
@@ -807,5 +813,105 @@ test("không có quyền tải file: hai nút tải bị khóa", { skip }, async
   await finishRun(page);
   assert.ok(await page.isDisabled("#download-final"));
   assert.ok(await page.isDisabled("#download-runlog"));
+  await context.close();
+});
+
+// --- ART-5.1: bản vá style có duyệt ------------------------------------------
+
+function patchProposal() {
+  const data = bundle.styles.moment["va-natural"].files["breath_editor.yaml"].data;
+  return {
+    summary: "Giữ chi tiết đời thường.",
+    changes: [
+      { file: "breath_editor.yaml", path: ["purpose"], op: "replace", before: data.purpose, value: "Làm nhẹ bài nhưng giữ chi tiết đời thường như lá bàng.\n", reason: "Người viết thêm chi tiết đời thường.", source: "Giữ chi tiết đời thường." },
+      { file: "breath_editor.yaml", path: ["do_not"], op: "add", value: "Không cắt chi tiết đời thường cụ thể.", reason: "Người viết thêm lại chi tiết.", source: "Giữ chi tiết đời thường." },
+      { file: "breath_editor.yaml", path: ["name"], op: "replace", before: data.name, value: "khac", reason: "Thử khóa bảo vệ.", source: "x" },
+    ],
+  };
+}
+
+const MARKER = "Không cắt chi tiết đời thường cụ thể.";
+
+test("bản vá style: đề xuất, duyệt, lưu, tải zip mà Python áp được, dùng thử khi chạy mới", { skip }, async () => {
+  const { context, page, errors } = await openPage({ patchProposal: patchProposal(), marker: MARKER });
+  await finishRun(page);
+  await page.fill("#production", EDITED);
+  await page.click("#learn-claude");
+  await page.waitForFunction(() => /Đã xong vòng học/.test(document.getElementById("learning-note").textContent));
+  assert.ok(await page.isVisible("#patch-block"));
+  assert.ok(await page.isHidden("#style-patch-field"), "chưa có bản vá thì không hiện ô dùng thử");
+  await page.click("#patch-propose");
+  await page.waitForFunction(() => !document.getElementById("patch-review").hidden);
+  const call = (await page.evaluate(() => window.__calls)).find((c) => c.id === "style_patch");
+  const expected = bundle.models.learning.style_patch;
+  assert.deepEqual([call.model, call.effort, call.tier], [expected.model, expected.effort, expected.model_tier]);
+  assert.equal(await page.locator("#patch-changes > li").count(), 3);
+  assert.ok(await page.isDisabled("#patch-pick-2"), "thay đổi chạm khóa bảo vệ không chọn được");
+  assert.match(await page.textContent("#patch-changes > li:nth-child(3)"), /Khóa gốc được bảo vệ/);
+  assert.ok(await page.isDisabled("#patch-save"), "chưa chọn gì thì không lưu");
+  assert.match(await page.textContent("#patch-note"), /chưa có gì được lưu/);
+  await page.check("#patch-pick-0");
+  await page.check("#patch-pick-1");
+  assert.equal(await page.textContent("#patch-save"), "Lưu bản vá (2 thay đổi đã chọn)");
+  await noHorizontalScroll(page);
+  await shot(page, "patch-review-1280-light");
+  await page.click("#patch-save");
+  await page.waitForFunction(() => document.querySelectorAll("#patches-list > li").length === 1);
+  assert.match(await page.textContent("#patches-list"), /moment · va-natural · 2 thay đổi/);
+  assert.match(await page.textContent("#patches-list"), /Dùng thử được/);
+
+  if (jszipPath) {
+    await page.click("[data-patch-zip]");
+    await page.waitForFunction(() => window.__downloads.some((d) => d.filename.startsWith("style_patch_")));
+    const download = (await page.evaluate(() => window.__downloads)).find((d) => d.filename.startsWith("style_patch_"));
+    const zipPath = join(workDir, "style_patch.zip");
+    writeFileSync(zipPath, Buffer.from(download.base64, "base64"));
+    // Kênh repo của Python kiểm tra bản vá trên skill thật (dry-run: không ghi file).
+    const script = "import json,sys;sys.path.insert(0,sys.argv[2]);from engine.style_patch import apply_patch_to_repo;print(json.dumps(apply_patch_to_repo(open(sys.argv[1],'rb').read(),dry_run=True)))";
+    const result = JSON.parse(execFileSync(process.env.PYTHON || "python3", ["-c", script, zipPath, join(ARTIFACT_DIR, "..")], { encoding: "utf8" }));
+    assert.deepEqual([result.files, result.changes, result.dry_run], [["breath_editor.yaml"], 2, true]);
+  }
+
+  await page.click("[data-patch-try]");
+  assert.ok(await page.isVisible("#style-patch-field"));
+  assert.notEqual(await page.inputValue("#style-patch"), "");
+  await page.click("#run");
+  await page.click("#run");
+  await doneAll(page, 6);
+  const editorCalls = (await page.evaluate(() => window.__calls)).filter((c) => c.id === "breath_editor");
+  assert.deepEqual(editorCalls.map((c) => c.marker), [false, true], "lần chạy thử dùng skill đã vá");
+  assert.match(await page.textContent("#final-meta"), /bản vá dùng thử: 2 thay đổi/);
+  assert.ok(await page.isDisabled("#patch-propose") || (await page.isHidden("#patch-block")));
+
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => document.querySelectorAll("#patches-list > li").length === 1);
+  await page.locator("#history button").first().click();
+  await page.waitForFunction(() => !document.getElementById("final").hidden);
+  assert.match(await page.textContent("#final-meta"), /bản vá dùng thử: 2 thay đổi/);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("bản vá style: bản đã vào repo tự ẩn, bản lỗi thời không dùng thử hay tải được", { skip }, async () => {
+  const { context, page, errors } = await openPage();
+  const file = bundle.styles.moment["va-natural"].files["breath_editor.yaml"];
+  const base = { schema_version: 1, mode: "moment", style: "va-natural", summary: "s", source: { origin: "artifact", run_id: null, learning_id: null }, changes: [{ file: "breath_editor.yaml", path: ["do_not"], op: "add", before: null, value: "x", reason: "r", source: "s" }] };
+  const merged = { ...base, id: "p_merged", created_at: "2026-12-01T00:00:00.000Z", files: { "breath_editor.yaml": { base_hash: "a".repeat(64), patched_hash: file.base_hash } } };
+  const outdated = { ...base, id: "p_outdated", created_at: "2026-12-02T00:00:00.000Z", files: { "breath_editor.yaml": { base_hash: "b".repeat(64), patched_hash: "c".repeat(64) } } };
+  await page.evaluate(async (items) => {
+    const db = await window.claude.use("db");
+    for (const item of items) await db.doc(`data/users/u_test_owner/blog/patches/${item.id}`).set(item);
+  }, [merged, outdated]);
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => document.querySelectorAll("#patches-list > li").length === 1);
+  assert.match(await page.textContent("#patches-note"), /1 bản vá đã vào repo được ẩn/);
+  assert.match(await page.textContent("#patches-list"), /Lỗi thời/);
+  assert.ok(await page.isDisabled("[data-patch-try]"));
+  assert.ok(await page.isDisabled("[data-patch-zip]"));
+  await page.selectOption("#style", "va-natural");
+  assert.ok(await page.isHidden("#style-patch-field"), "bản lỗi thời không có trong ô dùng thử");
+  assert.deepEqual(errors, []);
   await context.close();
 });

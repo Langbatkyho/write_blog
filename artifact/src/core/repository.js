@@ -8,6 +8,7 @@
 //   data/users/<uid>/blog/runs/<runId>/production/current     bản cuối của người viết
 //   data/users/<uid>/blog/runs/<runId>/learning/<learningId>  một vòng học
 //   data/users/<uid>/blog/ab/<abId>                           một phiên so sánh A/B
+//   data/users/<uid>/blog/patches/<patchId>                   một bản vá style đã duyệt (ART-5.1)
 //   data/users/<uid>/settings                                 cấu hình model riêng của người dùng
 // Vùng data/users/<uid>/ là riêng tư với từng người xem, kể cả với chủ Artifact.
 import { newRunId, serializeRunDoc, serializeStageDoc } from "./run_record.js";
@@ -36,6 +37,7 @@ export function createRunRepository({ db, userId, randomHex, clock = () => new D
   const blog = db.doc(`data/users/${userId}/blog`);
   const runs = blog.collection("runs");
   const abSessions = blog.collection("ab");
+  const patches = blog.collection("patches");
   const settingsDoc = db.doc(`data/users/${userId}/settings`);
   // Mọi lệnh ghi đi qua một hàng đợi: không bao giờ có hai lệnh ghi chồng nhau.
   let queue = Promise.resolve();
@@ -145,6 +147,22 @@ export function createRunRepository({ db, userId, randomHex, clock = () => new D
     /** Các phiên A/B gần nhất, mới nhất trước. */
     async listAbSessions(limit = 20) {
       const snapshot = await abSessions.orderBy("created_at", "desc").limit(limit).get();
+      return snapshot.docs.map((doc) => doc.data());
+    },
+
+    /** Lưu bản vá style đã duyệt; không ghi đè bản vá cùng ID. */
+    saveStylePatch(patch) {
+      return enqueue(async () => {
+        checkSize("Bản vá style", patch);
+        const ref = patches.doc(patch.id);
+        if ((await ref.get()).exists) throw new RepositoryError("Bản vá cùng ID đã tồn tại; hãy thử lại.", "duplicate");
+        await ref.set(patch);
+      });
+    },
+
+    /** Các bản vá style, mới nhất trước. */
+    async listStylePatches(limit = 50) {
+      const snapshot = await patches.orderBy("created_at", "desc").limit(limit).get();
       return snapshot.docs.map((doc) => doc.data());
     },
 

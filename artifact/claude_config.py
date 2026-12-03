@@ -19,7 +19,7 @@ VERIFIED_MODELS: Dict[str, str] = {
     "claude-opus-5-5": "complex",
 }
 EFFORTS = ("low", "medium", "high")  # giá trị effort mà capability `sample` chấp nhận
-LEARNING_STAGES = ("editorial_learning", "workflow_tuning")
+LEARNING_STAGES = ("editorial_learning", "workflow_tuning", "style_patch")
 VOICE_LAB_STAGES = ("vl_analysis", "vl_synthesis", "vl_interview_patch", "vl_calibration")
 
 

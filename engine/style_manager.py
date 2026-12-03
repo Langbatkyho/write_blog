@@ -303,19 +303,36 @@ def get_style_detail(mode: str, slug: str) -> Dict[str, Any]:
     }
 
 def save_style_file(mode: str, slug: str, filename: str, content: str) -> Tuple[bool, str, str]:
-    if Path(filename).name != filename or filename in {"", ".", ".."}:
-        return False, "Tên file không hợp lệ hoặc chứa path traversal.", ""
+    return save_style_files(mode, slug, {filename: content})
+
+
+def save_style_files(
+    mode: str,
+    slug: str,
+    files: Dict[str, str],
+    *,
+    sync_remote: bool = True,
+) -> Tuple[bool, str, str]:
+    """Ghi nhiều file của một style trong cùng một transaction staging/rollback."""
+    if not files:
+        return False, "Không có file nào để ghi.", ""
+    for filename in files:
+        if Path(filename).name != filename or filename in {"", ".", ".."}:
+            return False, "Tên file không hợp lệ hoặc chứa path traversal.", ""
     resolved = resolve_style_by_slug_or_alias(mode, slug)
     if not resolved:
         return False, f"Style '{slug}' không tồn tại.", ""
     slug = resolved
 
-    if filename.endswith(".yaml") and filename != "style_meta.yaml":
-        is_valid, err, warn = validate_style_yaml(content, filename, mode)
-        if not is_valid:
-            return False, err, warn
-    else:
-        warn = ""
+    warnings: List[str] = []
+    for filename, content in files.items():
+        if filename.endswith(".yaml") and filename != "style_meta.yaml":
+            is_valid, err, warn = validate_style_yaml(content, filename, mode)
+            if not is_valid:
+                return False, err if len(files) == 1 else f"{filename}: {err}", warn
+            if warn:
+                warnings.append(warn)
+    warn = " ".join(warnings)
 
     style_dir = resolve_path(f"skills/{mode}/{slug}")
     if not style_dir.is_dir() and mode == "deep":
@@ -324,11 +341,12 @@ def save_style_file(mode: str, slug: str, filename: str, content: str) -> Tuple[
     staging_dir: Path | None = None
     try:
         staging_dir = clone_to_staging(style_dir, style_dir.parent, slug)
-        write_text(staging_dir / filename, content)
+        for filename, content in files.items():
+            write_text(staging_dir / filename, content)
         meta_path = staging_dir / "style_meta.yaml"
         if meta_path.exists():
             meta = load_yaml(meta_path)
-            if filename == "style_meta.yaml":
+            if "style_meta.yaml" in files:
                 meta = validate_style_metadata(
                     meta, expected_slug=slug, expected_mode=mode
                 )
@@ -339,16 +357,19 @@ def save_style_file(mode: str, slug: str, filename: str, content: str) -> Tuple[
             )
         validate_style_directory(mode, slug, staging_dir)
         commit_staged_directory(staging_dir, style_dir)
-        
+
+        if not sync_remote:
+            return True, "", warn.strip()
         # Sync file đã sửa lên Supabase
-        if not upsert_style_file(mode, slug, filename, content):
-            warn += " ⚠️ Lưu local OK nhưng sync Supabase thất bại."
-            
+        for filename, content in files.items():
+            if not upsert_style_file(mode, slug, filename, content):
+                warn += f" ⚠️ Lưu local OK nhưng sync Supabase thất bại ({filename})." if len(files) > 1 else " ⚠️ Lưu local OK nhưng sync Supabase thất bại."
+
         committed_meta = style_dir / "style_meta.yaml"
         if committed_meta.exists():
             if not upsert_style_file(mode, slug, "style_meta.yaml", read_text(committed_meta)):
                 warn += " ⚠️ Sync style_meta.yaml lên Supabase thất bại."
-            
+
         return True, "", warn.strip()
     except Exception as e:
         if staging_dir and staging_dir.exists():

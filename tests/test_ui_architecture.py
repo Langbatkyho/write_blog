@@ -274,3 +274,72 @@ def test_voice_lab_wizard_reaches_compile_review_with_fakes(monkeypatch):
     assert any("Review & Publish" in item.value for item in app.markdown)
     assert not app.exception
     assert _runs_signature() == before
+
+
+def _style_patch_app(monkeypatch, *, protected: bool):
+    from ui.views import blog_workflow as blog_view
+
+    calls: dict[str, list] = {"propose": [], "save": [], "zip": []}
+    proposal = {
+        "mode": "deep",
+        "style": "reflective",
+        "summary": "Giữ giọng tác giả.",
+        "changes": [
+            {"file": "writing_agent.yaml", "path": ["supreme_rule"], "op": "replace", "before": "Cũ", "value": "Mới", "reason": "r1", "source": "s1"},
+            {"file": "writing_agent.yaml", "path": ["name"], "op": "replace", "before": "writing_agent", "value": "x", "reason": "r2", "source": "s2"},
+        ],
+        "review": [
+            {"index": 0, "status": "ok", "code": None, "message": ""},
+            {"index": 1, "status": "rejected", "code": "protected_key", "message": "Khóa gốc được bảo vệ, không sửa qua bản vá."},
+        ],
+        "is_protected": protected,
+    }
+
+    def fake_propose(mode, slug, suggestions, config):
+        calls["propose"].append((mode, slug, suggestions))
+        return proposal
+
+    monkeypatch.setattr(blog_view, "propose_style_patch", fake_propose)
+    monkeypatch.setattr(blog_view, "preview_style_patch", lambda mode, slug, changes: {"writing_agent.yaml": "--- a\n+++ b\n-Cũ\n+Mới\n"})
+    monkeypatch.setattr(blog_view, "build_style_patch_zip", lambda mode, slug, summary, changes: calls["zip"].append(changes) or ("style_patch_x.zip", b"PK"))
+    monkeypatch.setattr(blog_view, "save_style_patch", lambda mode, slug, changes: calls["save"].append(changes) or ["writing_agent.yaml"])
+
+    app = AppTest.from_file(str(ROOT / "ui" / "app.py"))
+    app.session_state["bw_step"] = 4
+    app.session_state["bw_tuning_suggestions"] = "## writing_agent\n- Giữ giọng."
+    app.run(timeout=20)
+    assert not app.exception
+    _button(app, "🔎 Đề xuất cập nhật Phong cách viết").click()
+    app.run(timeout=20)
+    assert calls["propose"] == [("deep", "reflective", "## writing_agent\n- Giữ giọng.")]
+    boxes = [box for box in app.checkbox if box.key and box.key.startswith("bw_patch_pick_")]
+    assert [box.disabled for box in boxes] == [False, True]
+    assert any("Khóa gốc được bảo vệ" in item.value for item in app.warning)
+    assert not calls["zip"], "chưa chọn thì không dựng bản vá"
+    boxes[0].check()
+    app.run(timeout=20)
+    assert not app.exception
+    assert calls["zip"][-1] == [proposal["changes"][0]]
+    assert any("+Mới" in item.value for item in app.code)
+    return app, calls
+
+
+def test_style_patch_protected_style_only_offers_zip(monkeypatch):
+    before = _runs_signature()
+    app, calls = _style_patch_app(monkeypatch, protected=True)
+    labels = [item.label for item in app.button]
+    assert "💾 Lưu các thay đổi đã chọn" not in labels
+    assert any("Style hệ thống được bảo vệ" in item.value for item in app.warning)
+    assert calls["save"] == []
+    assert _runs_signature() == before
+
+
+def test_style_patch_unprotected_style_saves_selected_changes(monkeypatch):
+    before = _runs_signature()
+    app, calls = _style_patch_app(monkeypatch, protected=False)
+    _button(app, "💾 Lưu các thay đổi đã chọn").click()
+    app.run(timeout=20)
+    assert calls["save"] == [[{"file": "writing_agent.yaml", "path": ["supreme_rule"], "op": "replace", "before": "Cũ", "value": "Mới", "reason": "r1", "source": "s1"}]]
+    assert any("Đã cập nhật: writing_agent.yaml" in item.value for item in app.success)
+    assert app.session_state["bw_style_patch"] is None
+    assert _runs_signature() == before

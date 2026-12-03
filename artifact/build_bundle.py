@@ -29,7 +29,8 @@ if str(ROOT) not in sys.path:
 import yaml  # noqa: E402
 
 from artifact.claude_config import EFFORTS, VERIFIED_MODELS, validate_claude_config  # noqa: E402
-from engine.learning import _compact_skills, _compact_workflow  # noqa: E402
+from engine import style_patch  # noqa: E402
+from engine.learning import COMPACT_SKILL_KEYS, _compact_skills, _compact_workflow  # noqa: E402
 from engine.style_contracts import validate_style_metadata  # noqa: E402
 from engine.style_manager import validate_style_contract  # noqa: E402
 from engine.utils import load_yaml, resolve_path  # noqa: E402
@@ -83,6 +84,20 @@ SCHEMA_EXPORTS: Dict[str, Callable[[], Any]] = {
 
 class BundleBuildError(ValueError):
     pass
+
+
+def float_paths(data: Any, prefix: Tuple[Any, ...] = ()) -> List[List[Any]]:
+    """Vị trí các số thực trong dữ liệu skill: JSON làm mất dạng 3.0, nên JS cần
+    danh sách này để dựng lại đúng YAML (bản vá dùng thử, ART-5.1)."""
+    if isinstance(data, bool):
+        return []
+    if isinstance(data, float):
+        return [list(prefix)]
+    if isinstance(data, dict):
+        return [path for key, value in data.items() for path in float_paths(value, prefix + (key,))]
+    if isinstance(data, list):
+        return [path for index, value in enumerate(data) for path in float_paths(value, prefix + (index,))]
+    return []
 
 
 def dump_yaml(data: Any) -> str:
@@ -142,6 +157,7 @@ def _build_style(
                 "yaml": dump_yaml(skill),
                 # Hash do Python tính: JSON làm mất dạng số thực (3.0 -> 3) nên JS không tự tính lại được.
                 "base_hash": stable_skill_hash(skill),
+                "float_paths": float_paths(skill),
             }
         validate_workflow_artifact_set(definition, skills_by_stage)
         learning_skills = load_workflow_skills(workflow, slug, mode)
@@ -232,6 +248,20 @@ def build_bundle_content(config_path: Path = DEFAULT_CONFIG) -> Dict[str, Any]:
         "learning": {
             "skill_yaml": dump_yaml(learning_skill),
             "compact_workflow_yaml": learning_workflow_yaml,
+            # Dữ liệu skill learning để dựng lại skill rút gọn khi chạy thử bản vá (ART-5.1).
+            "skill_data": learning_skill,
+            "skill_float_paths": float_paths(learning_skill),
+            "compact_skill_keys": sorted(COMPACT_SKILL_KEYS),
+        },
+        # Bản vá style có duyệt (ART-5.1); nguồn chân lý: engine/style_patch.py.
+        "style_patch": {
+            "schema_version": style_patch.PATCH_SCHEMA_VERSION,
+            "prompt_template": style_patch.STYLE_PATCH_PROMPT_TEMPLATE,
+            "protected_root_keys": list(style_patch.PROTECTED_ROOT_KEYS),
+            "max_changes": style_patch.MAX_CHANGES,
+            "messages": dict(style_patch.MESSAGES),
+            "schema": style_patch.proposal_schema(),
+            "schema_text": style_patch.proposal_schema_text(),
         },
         "voice_lab": {
             "schema_version": SCHEMA_VERSION,

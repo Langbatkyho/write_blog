@@ -5,9 +5,12 @@ import streamlit as st
 from engine.utils import resolve_path, read_text, load_yaml
 from engine.email_sender import send_blog_email
 from ui.controllers.workflow_controller import (
+    build_style_patch_zip,
+    preview_style_patch,
+    propose_style_patch,
     run_real_workflow,
     run_real_learning,
-    apply_style_upgrade,
+    save_style_patch,
 )
 from ui.state import reset_blog_workflow_state
 
@@ -167,28 +170,8 @@ def _render_step_4(mode: str) -> None:
         height=400,
     )
     
-    st.warning(
-        "Khi bạn ấn Nâng cấp, hệ thống sẽ gọi AI để tự động sửa Phong cách viết hiện hành "
-        "dựa trên các đề xuất ở trên."
-    )
-    
-    if st.button("✨ Nâng cấp Phong cách viết", type="primary"):
-        with st.spinner("Đang hòa trộn YAML và đồng bộ..."):
-            try:
-                config_path = resolve_path("engine/config.example.yaml")
-                config = load_yaml(config_path)
-                updated_files = apply_style_upgrade(
-                    mode=mode,
-                    slug=st.session_state.selected_style_slug,
-                    suggestions=suggestions,
-                    config=config,
-                )
-                if updated_files:
-                    st.success(f"Đã cập nhật thành công các file: {', '.join(updated_files)}")
-                else:
-                    st.info("Không có file YAML nào cần cập nhật.")
-            except Exception as e:
-                st.error(f"Lỗi khi nâng cấp Phong cách viết: {e}")
+    st.session_state.bw_tuning_suggestions = suggestions
+    _render_style_patch(mode, suggestions)
 
     st.divider()
     st.subheader("📧 Gửi kết quả về Email")
@@ -198,7 +181,7 @@ def _render_step_4(mode: str) -> None:
 
     col_mail, col_btn = st.columns([3, 1])
     with col_mail:
-        default_recipient = st.session_state.get("user_info", {}).get("email", "")
+        default_recipient = (st.session_state.get("user_info") or {}).get("email", "")
         recipient_email = st.text_input(
             "Nhập địa chỉ email người nhận:",
             value=default_recipient,
@@ -226,3 +209,75 @@ def _render_step_4(mode: str) -> None:
                 except Exception as e:
                     st.error(f"Lỗi khi gửi email: {e}")
 
+
+
+def _render_style_patch(mode: str, suggestions: str) -> None:
+    """Bản vá style có duyệt (ART-5.1): đề xuất → tích chọn → xem diff → lưu hoặc tải zip."""
+    slug = st.session_state.selected_style_slug
+    st.markdown("#### Cập nhật Phong cách viết từ đề xuất")
+    st.caption(
+        "AI chuyển đề xuất thành các thay đổi nhỏ trên YAML; mỗi thay đổi được kiểm tra với file hiện tại. "
+        "Bạn tích chọn và xem diff trước khi lưu. Không có gì được ghi khi chưa bấm lưu."
+    )
+    if st.button("🔎 Đề xuất cập nhật Phong cách viết", type="primary", disabled=not suggestions.strip()):
+        with st.spinner("AI đang chuyển đề xuất thành bản vá..."):
+            try:
+                config = load_yaml(resolve_path("engine/config.example.yaml"))
+                st.session_state.bw_style_patch = propose_style_patch(mode, slug, suggestions, config)
+            except Exception as exc:
+                st.session_state.bw_style_patch = None
+                st.error(f"Không tạo được bản vá: {exc}")
+
+    proposal = st.session_state.bw_style_patch
+    if not proposal or proposal["mode"] != mode or proposal["style"] != slug:
+        return
+    st.info(proposal["summary"] or "AI không ghi tóm tắt.")
+    if not proposal["changes"]:
+        st.caption("AI không đề xuất thay đổi nào.")
+        return
+
+    picked: list[dict] = []
+    for index, (change, review) in enumerate(zip(proposal["changes"], proposal["review"])):
+        path = " › ".join([change["file"], *[str(part) for part in change["path"]]])
+        ok = review["status"] == "ok"
+        checked = st.checkbox(f"{change['op']} · {path}", key=f"bw_patch_pick_{index}", disabled=not ok)
+        before = "(chưa có; thêm mới)" if change["op"] == "add" else (change.get("before") or "")
+        after = "(xóa)" if change["op"] == "remove" else (change.get("value") or "")
+        st.text(f"Trước: {before}\nSau: {after}")
+        st.caption(f"{change['reason']} · Căn cứ: {change['source']}")
+        if not ok:
+            st.warning(f"Không áp được: {review['message']}")
+        elif checked:
+            picked.append(change)
+
+    if not picked:
+        st.caption("Chưa chọn thay đổi nào.")
+        return
+    try:
+        diffs = preview_style_patch(mode, slug, picked)
+    except Exception as exc:
+        st.error(f"Không áp được các thay đổi đã chọn: {exc}")
+        return
+    with st.expander(f"Xem diff ({len(picked)} thay đổi)", expanded=True):
+        for name, diff in diffs.items():
+            st.code(diff, language="diff")
+
+    filename, payload = build_style_patch_zip(mode, slug, proposal["summary"], picked)
+    if proposal["is_protected"]:
+        st.warning(
+            "Style hệ thống được bảo vệ nên không ghi trực tiếp. Tải bản vá rồi chạy "
+            "`python artifact/apply_style_patch.py <file.zip>` trong repo."
+        )
+        st.download_button("⬇️ Tải bản vá (.zip)", data=payload, file_name=filename, mime="application/zip")
+        return
+    col_save, col_zip = st.columns(2)
+    with col_save:
+        if st.button("💾 Lưu các thay đổi đã chọn", type="primary"):
+            try:
+                saved = save_style_patch(mode, slug, picked)
+                st.session_state.bw_style_patch = None
+                st.success(f"Đã cập nhật: {', '.join(saved)}")
+            except Exception as exc:
+                st.error(str(exc))
+    with col_zip:
+        st.download_button("⬇️ Tải bản vá (.zip)", data=payload, file_name=filename, mime="application/zip")

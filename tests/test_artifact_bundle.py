@@ -92,7 +92,7 @@ def test_bundle_models_cover_every_stage_with_tier(bundle):
     models = bundle["models"]
     stage_ids = bundle["workflows"]["deep"]["stage_ids"] + bundle["workflows"]["moment"]["stage_ids"]
     assert sorted(models["stages"]) == sorted(stage_ids)
-    assert list(models["learning"]) == ["editorial_learning", "workflow_tuning"]
+    assert list(models["learning"]) == ["editorial_learning", "workflow_tuning", "style_patch"]
     assert list(models["voice_lab"]) == ["vl_analysis", "vl_synthesis", "vl_interview_patch", "vl_calibration"]
     tiers = {"claude-haiku-5-5": "quick", "claude-sonnet-5-5": "default", "claude-opus-5-5": "complex"}
     for group in models.values():
@@ -218,3 +218,16 @@ def test_learning_templates_are_generated_from_engine():
     assert gen_learning_templates.TARGET.read_text(encoding="utf-8") == gen_learning_templates.render(), (
         "learning_templates.js đã cũ, chạy `python artifact/gen_learning_templates.py`"
     )
+
+
+def test_bundle_style_patch_contract(bundle):
+    from engine import style_patch
+
+    block = bundle["style_patch"]
+    assert block["prompt_template"] == style_patch.STYLE_PATCH_PROMPT_TEMPLATE
+    assert block["protected_root_keys"] == list(style_patch.PROTECTED_ROOT_KEYS)
+    assert block["messages"] == style_patch.MESSAGES
+    assert block["schema_text"] == style_patch.proposal_schema_text()
+    entry = bundle["styles"]["deep"]["reflective"]["files"]["writing_agent.yaml"]
+    assert ["version"] in entry["float_paths"]
+    assert bundle["learning"]["compact_skill_keys"] == sorted(engine.learning.COMPACT_SKILL_KEYS)

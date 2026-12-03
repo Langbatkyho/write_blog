@@ -1,5 +1,12 @@
 # Lịch sử Thay đổi (Changelog)
 
+## ART-5.1: bản vá style có duyệt từ vòng học (2026-12-03)
+
+- Hợp đồng chung `engine/style_patch.py`: model chỉ đề xuất thay đổi nhỏ trên giá trị chuỗi (có `before`, lý do, căn cứ); code kiểm tra từng thay đổi, loại thay đổi sai kèm lý do, áp tất định; zip bản vá; `artifact/apply_style_patch.py` đưa vào repo (kiểm hash, transaction staging). `style_manager.save_style_files` ghi nhiều file trong một transaction.
+- Claude Artifact: nút "Đề xuất cập nhật style" sau vòng học (stage `learning.style_patch`, Opus 5.5 · medium), duyệt bằng ô tích, lưu bản vá, tải zip, ô "Bản vá dùng thử" khi chạy mới; bản đã vào repo tự ẩn, bản lỗi thời bị khóa. `core/pyyaml.js` port `yaml.safe_dump` khớp từng byte.
+- Streamlit: bỏ "Nâng cấp Phong cách viết" (viết lại cả file, không xem diff, không kiểm `is_protected`); thay bằng đề xuất → tích chọn → xem diff → lưu (style thường) hoặc chỉ tải zip (style được bảo vệ). Sửa lỗi bước 4 khi `user_info` trống.
+- Test: `tests/test_style_patch.py` (14), golden `style_patch.json`, 7 test JS, 2 kịch bản Playwright, 2 AppTest Streamlit.
+
 ## Claude Artifact: ART-8.1 lõi Voice Lab JS, ART-7 tải file, đóng ART-6.2 (2026-11-15)
 
 - ART-8.1: `artifact/src/vl/` port hàm thuần Voice Lab (prompt, kiểm tra schema fail-closed, chia mẫu theo token và byte, quote nguyên văn, Voice DNA/confidence, phỏng vấn, patch có xác nhận, calibration một chiều, compiler, merge overrides). Golden mới `voicelab_flow.json`; 15 test JS mới. Bundle thêm nhãn chiều, tham số chia mẫu, `schema_texts`.

@@ -28,6 +28,7 @@ SESSION_DEFAULTS: dict[str, Any] = {
     "bw_run_log": "",
     "bw_human_edited": "",
     "bw_tuning_suggestions": "",
+    "bw_style_patch": None,
     "bw_run_dir": "",
 }
 
@@ -52,6 +53,7 @@ BLOG_WORKFLOW_TRANSIENT_KEYS = (
     "bw_run_log",
     "bw_human_edited",
     "bw_tuning_suggestions",
+    "bw_style_patch",
     "bw_run_dir",
 )
 

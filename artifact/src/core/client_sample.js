@@ -20,9 +20,21 @@ function normalizeError(error) {
   };
 }
 
+/** Đọc JSON model trả về (cho phép bọc trong ```json); lỗi mang mã invalid_json. */
+export function parseJsonText(text) {
+  let body = String(text || "").trim();
+  const fence = /^```(?:json)?[ \t]*\n([\s\S]*)\n```\s*$/.exec(body);
+  if (fence) body = fence[1];
+  try {
+    return JSON.parse(body);
+  } catch (error) {
+    throw { code: "invalid_json", message: `Model không trả về JSON hợp lệ: ${error.message}`, apiCalled: true };
+  }
+}
+
 export function createSampleClient(sample) {
   if (typeof sample !== "function") throw new Error("Cần hàm sample của Artifact.");
-  return {
+  const client = {
     describe() {
       return { provider: "claude-sample", apiCapable: true };
     },
@@ -50,5 +62,12 @@ export function createSampleClient(sample) {
         throw normalizeError(error);
       }
     },
+    /** Gọi model và đọc JSON (Voice Lab, bản vá style). Bản bị cắt coi như JSON lỗi. */
+    async json({ prompt, modelConfig, signal, onText }) {
+      const result = await client.call({ prompt, modelConfig, signal, onText });
+      if (result.truncated) throw { code: "invalid_json", message: "Phản hồi bị cắt giữa chừng.", apiCalled: true };
+      return { value: parseJsonText(result.text), modelApplied: result.modelApplied, tierApplied: result.tierApplied, truncated: false };
+    },
   };
+  return client;
 }

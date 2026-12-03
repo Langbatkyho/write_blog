@@ -1,4 +1,4 @@
-// Kiểm tra dữ liệu theo JSON Schema xuất từ Pydantic (bundle.voice_lab.schemas), fail-closed:
+// Kiểm tra dữ liệu theo JSON Schema xuất từ Pydantic (Voice Lab, bản vá style), fail-closed:
 // gặp từ khóa schema chưa hỗ trợ thì báo lỗi thay vì bỏ qua. Trả giá trị đã điền mặc định
 // theo thứ tự trường của schema, giống model_dump của Pydantic với các trường dùng ở đây.
 

@@ -9,7 +9,7 @@ import { applyConflictResolutions, compileStyle, mergeOverrides } from "../../sr
 import { applyInterviewPatch, generateInterview, proposeInterviewPatch } from "../../src/vl/interview.js";
 import { computeProfileConfidence, VoiceLabError } from "../../src/vl/models.js";
 import { buildAnalysisPrompt, buildCalibrationPrompt, buildInterviewPatchPrompt, buildSynthesisPrompt, withResponseSchema } from "../../src/vl/prompts.js";
-import { validateSchema } from "../../src/vl/schema.js";
+import { validateSchema } from "../../src/core/schema.js";
 import { loadBundle, loadGolden } from "./helpers.js";
 
 const PROMPTS = loadGolden("voicelab_prompts.json");

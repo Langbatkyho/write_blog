@@ -143,6 +143,20 @@ ul.ab-reveal-list { list-style: none; margin: 0; padding: 0; display: grid; gap:
 ul.ab-reveal-list li { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
 ul.ab-reveal-list li.chosen { border-color: var(--accent); background: var(--accent-soft); }
 ul.ab-reveal-list .ok { color: var(--ok); font-size: 0.82rem; }
+.patches-panel > details > summary { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 1.05rem; font-weight: 600; color: var(--ink); }
+.patches-body { display: grid; gap: 10px; margin-top: 12px; min-width: 0; }
+.patches-body code { font-family: var(--font-data); font-size: 0.78rem; overflow-wrap: anywhere; }
+ul.history li.patch-item { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+ul.history li.patch-item.current { border-color: var(--accent); background: var(--accent-soft); }
+.patch { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
+.patch-review { display: grid; gap: 10px; min-width: 0; }
+ol.patch-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+li.patch-change { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+li.patch-change.rejected { opacity: 0.75; border-style: dashed; }
+.patch-head { display: flex; gap: 8px; align-items: flex-start; font-weight: 500; }
+.patch-path { font-family: var(--font-data); font-size: 0.78rem; overflow-wrap: anywhere; }
+.patch-diff { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: start; }
+.patch-diff pre.text { margin: 0; max-height: 220px; font-size: 0.85rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -173,6 +187,11 @@ ul.ab-reveal-list .ok { color: var(--ok); font-size: 0.82rem; }
       <div class="field">
         <label for="style">Giọng văn (style)</label>
         <select id="style"></select>
+      </div>
+      <div class="field" id="style-patch-field" hidden>
+        <label for="style-patch">Bản vá dùng thử</label>
+        <select id="style-patch"></select>
+        <span class="hint" id="style-patch-hint"></span>
       </div>
       <div class="field">
         <label for="title">Tiêu đề (không bắt buộc)</label>
@@ -235,6 +254,16 @@ ul.ab-reveal-list .ok { color: var(--ok); font-size: 0.82rem; }
           </div>
           <p class="hint" id="settings-note" aria-live="polite"></p>
           <p class="hint">Cấu hình là riêng của bạn. Mỗi lần chạy giữ bảng model lúc bắt đầu, kể cả khi chạy lại một bước.</p>
+        </div>
+      </details>
+    </section>
+    <section class="panel patches-panel" id="patches-panel">
+      <details id="patches">
+        <summary>Bản vá style <span id="patches-count"></span></summary>
+        <div class="patches-body">
+          <p class="hint">Bản vá đã duyệt từ vòng học. Tải zip rồi chạy <code>python artifact/apply_style_patch.py &lt;zip&gt;</code> trong repo, build và publish lại. Bản vá đã vào repo tự ẩn.</p>
+          <p class="hint" id="patches-note" aria-live="polite"></p>
+          <ul class="history" id="patches-list"></ul>
         </div>
       </details>
     </section>
@@ -339,6 +368,20 @@ ul.ab-reveal-list .ok { color: var(--ok); font-size: 0.82rem; }
             <summary>Gợi ý tinh chỉnh workflow</summary>
             <pre class="text" id="learning-tuning"></pre>
           </details>
+          <div class="patch" id="patch-block" hidden>
+            <h3>Cập nhật style từ gợi ý</h3>
+            <p class="hint">Claude chuyển gợi ý thành các thay đổi nhỏ trên skill YAML. Bạn duyệt từng thay đổi; style hệ thống không đổi cho tới khi bản vá được đưa vào repo.</p>
+            <div class="row"><button type="button" class="ghost" id="patch-propose">Đề xuất cập nhật style</button></div>
+            <p class="hint" id="patch-note" aria-live="polite"></p>
+            <div class="patch-review" id="patch-review" hidden>
+              <p class="meta" id="patch-summary"></p>
+              <ol class="patch-list" id="patch-changes"></ol>
+              <div class="row">
+                <button type="button" class="primary" id="patch-save" disabled>Lưu bản vá</button>
+                <button type="button" class="small" id="patch-discard">Bỏ đề xuất</button>
+              </div>
+            </div>
+          </div>
         </div>
       </section>
       <section aria-labelledby="stages-title" style="display:grid;gap:12px">

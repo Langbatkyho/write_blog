@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import json
+import datetime as dt
+import difflib
 import re
 from pathlib import Path
 
@@ -12,8 +13,20 @@ from engine.workflow import (
 )
 from engine.workflow_contracts import WorkflowRunResult
 from engine.gemini_client import call_gemini
-from engine.style_manager import get_style_detail, save_style_file
-from engine.utils import read_text, load_yaml
+from engine.style_manager import get_style_detail, save_style_files
+from engine.style_patch import (
+    StylePatchDocument,
+    apply_changes,
+    build_patch_zip,
+    build_style_patch_prompt,
+    dump_repo_yaml,
+    dump_yaml,
+    load_style_skills,
+    parse_proposal_text,
+    patched_file_hashes,
+    review_changes,
+)
+from engine.utils import read_text
 from engine.workflow_persistence import atomic_write_text
 
 
@@ -142,78 +155,83 @@ def run_real_learning(
     return "Không tìm thấy file gợi ý."
 
 
-def apply_style_upgrade(mode: str, slug: str, suggestions: str, config: dict) -> list[str]:
-    detail = get_style_detail(mode, slug)
-    style_dir = Path(detail["directory"])
-    files = detail["files"]
-    
-    # Bước 1: Hỏi LLM xem file nào cần sửa (output nhỏ, không bị truncate)
-    file_list_str = "\n".join(f"- {f}" for f in files)
-    filter_prompt = f"""Dưới đây là danh sách các file YAML của style '{slug}':
-{file_list_str}
+def _style_is_protected(mode: str, slug: str) -> bool:
+    return bool(get_style_detail(mode, slug)["metadata"].get("is_protected", False))
 
-Và đây là các đề xuất tinh chỉnh:
-{suggestions}
 
-Hãy liệt kê CHÍNH XÁC tên các file cần sửa (chỉ file thực sự bị ảnh hưởng bởi đề xuất).
-Trả về JSON duy nhất: {{"files_to_update": ["file1.yaml", "file2.yaml"]}}
-Không trả về text ngoài JSON."""
-    
-    filter_resp = call_gemini(filter_prompt, config, max_output_tokens=1024)
-    # Clean markdown fences
-    for prefix in ("```json", "```"):
-        if filter_resp.startswith(prefix):
-            filter_resp = filter_resp[len(prefix):]
-    if filter_resp.endswith("```"):
-        filter_resp = filter_resp[:-3]
-    
-    try:
-        filter_data = json.loads(filter_resp.strip())
-        files_to_update = [f for f in filter_data.get("files_to_update", []) if f in files]
-    except Exception:
-        # Fallback: cập nhật tất cả file
-        files_to_update = list(files)
-    
-    if not files_to_update:
-        return []
-    
-    # Bước 2: Gọi LLM riêng cho từng file cần sửa
-    saved_files = []
-    for filename in files_to_update:
-        original_content = read_text(style_dir / filename)
-        
-        per_file_prompt = f"""Bạn là một AI cấu hình hệ thống.
-Dưới đây là nội dung YAML hiện tại của file '{filename}' thuộc style '{slug}':
+def propose_style_patch(mode: str, slug: str, suggestions: str, config: dict) -> dict:
+    """Nhờ model chuyển gợi ý tinh chỉnh thành bản vá có cấu trúc; chưa ghi gì.
 
-{original_content}
+    Dùng chung prompt, schema và luật kiểm tra với Claude Artifact (engine/style_patch.py).
+    """
+    data = load_style_skills(mode, slug)
+    files = sorted(data)
+    prompt = build_style_patch_prompt(
+        mode=mode,
+        style=slug,
+        skill_yaml_by_file=[(name, dump_yaml(data[name])) for name in files],
+        suggestions=suggestions,
+    )
+    response = call_gemini(prompt, config, max_output_tokens=8192)
+    proposal = parse_proposal_text(response)
+    changes = [change.model_dump() for change in proposal.changes]
+    return {
+        "mode": mode,
+        "style": slug,
+        "summary": proposal.summary,
+        "changes": changes,
+        "review": review_changes(data, changes),
+        "is_protected": _style_is_protected(mode, slug),
+    }
 
-Và đây là các đề xuất tinh chỉnh:
-{suggestions}
 
-Nhiệm vụ: Áp dụng CHÍNH XÁC các đề xuất liên quan vào file này.
-Giữ nguyên cấu trúc YAML hợp đồng (name, output, v.v).
-Trả về TOÀN BỘ nội dung YAML đã sửa (không phải JSON, không có markdown fences).
-Nếu file không cần sửa, trả về nguyên nội dung gốc."""
-
-        updated_content = call_gemini(
-            per_file_prompt, config, max_output_tokens=8192
+def preview_style_patch(mode: str, slug: str, changes: list[dict]) -> dict[str, str]:
+    """Diff (unified) của từng file sau khi áp các thay đổi đã chọn."""
+    data = load_style_skills(mode, slug)
+    patched = apply_changes(data, changes)
+    return {
+        name: "".join(
+            difflib.unified_diff(
+                dump_yaml(data[name]).splitlines(keepends=True),
+                dump_yaml(new).splitlines(keepends=True),
+                fromfile=f"{name} (hiện tại)",
+                tofile=f"{name} (sau khi vá)",
+            )
         )
-        
-        # Bỏ markdown fences nếu LLM tự thêm
-        updated_content = updated_content.strip()
-        for prefix in ("```yaml", "```yml", "```"):
-            if updated_content.startswith(prefix):
-                updated_content = updated_content[len(prefix):]
-                break
-        if updated_content.endswith("```"):
-            updated_content = updated_content[:-3]
-        updated_content = updated_content.strip()
-        
-        # Chỉ lưu nếu nội dung thực sự thay đổi
-        if updated_content and updated_content != original_content.strip():
-            success, err, _ = save_style_file(mode, slug, filename, updated_content)
-            if not success:
-                raise ValueError(f"Lỗi khi lưu {filename}: {err}")
-            saved_files.append(filename)
-    
-    return saved_files
+        for name, new in sorted(patched.items())
+    }
+
+
+def save_style_patch(mode: str, slug: str, changes: list[dict]) -> list[str]:
+    """Ghi các thay đổi đã duyệt vào style (một transaction). Từ chối style được bảo vệ."""
+    if _style_is_protected(mode, slug):
+        raise ValueError(
+            "Style hệ thống được bảo vệ: không ghi trực tiếp từ giao diện. "
+            "Hãy tải bản vá (.zip) và đưa vào repo bằng artifact/apply_style_patch.py."
+        )
+    data = load_style_skills(mode, slug)
+    patched = apply_changes(data, changes)
+    texts = {name: dump_repo_yaml(new) for name, new in patched.items()}
+    success, error, _ = save_style_files(mode, slug, texts)
+    if not success:
+        raise ValueError(f"Lỗi khi lưu bản vá: {error}")
+    return sorted(texts)
+
+
+def build_style_patch_zip(mode: str, slug: str, summary: str, changes: list[dict]) -> tuple[str, bytes]:
+    """Zip bản vá để đưa vào repo (cùng định dạng với bản tải từ Artifact)."""
+    data = load_style_skills(mode, slug)
+    patched = apply_changes(data, changes)
+    now = dt.datetime.now(dt.timezone.utc)
+    document = StylePatchDocument(
+        schema_version=1,
+        id=f"{now.strftime('%Y%m%d_%H%M%S_%f')}_{mode}_{slug}",
+        mode=mode,
+        style=slug,
+        created_at=now.isoformat().replace("+00:00", "Z"),
+        summary=summary,
+        source={"origin": "streamlit"},
+        files=patched_file_hashes(data, patched),
+        changes=changes,
+    )
+    return f"style_patch_{document.id}.zip", build_patch_zip(document, patched)

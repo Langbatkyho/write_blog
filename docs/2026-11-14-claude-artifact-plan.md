@@ -12,6 +12,7 @@
 | 1 | 2026-11-14 | Bản nháp đầu tiên; D1–D7 còn mở |
 | 2 | 2026-11-14 | Chốt D1–D7:<br>• Thêm track Voice Lab (ART-8.1 → 8.4)<br>• Thêm phạm vi team (D2)<br>• Gmail chuyển thành ART-7, bỏ dictation<br>• Model gọi theo tên<br>• Thêm bước cập nhật quy tắc Voice Lab vào ART-1<br>• Làm rõ D3 thành D3a |
 | 3 | 2026-11-14 | D2 đổi sang **mỗi tác giả một Artifact riêng**; đồng đội tự clone (publish lại bản build dưới tài khoản của họ):<br>• Bỏ thư viện style dùng chung và quy tắc `db` cho team<br>• Thư viện style (D3a) thành riêng của từng tác giả<br>• Thêm gói clone và tem phiên bản vào ART-4<br>• D3a được chốt; ART-8.4 sang BACKLOG<br>• Chỉ định tài khoản kiểm tra thứ hai cho ART-0 |
+| 3.13 | 2026-12-03 | Thêm ART-5.1 (bản vá style có duyệt, quyết định D3b); owner duyệt ART-8.1; ART-8.2 bắt đầu |
 | 3.12 | 2026-11-15 | Owner đóng ART-6.2 (giữ bảng Cân bằng, ADR); ART-7 đổi từ Gmail sang tải `final_blog.md` và `run_log.md`; ghi kết quả ART-8.1 và ART-7 |
 | 3.11 | 2026-11-15 | ART-6.1 DONE (phiên A/B thật đạt); ghi cặp A/B thật đầu tiên cho ART-6.2 |
 | 3.10 | 2026-11-15 | Ghi kết quả ART-6.1 (AC1, AC2 đạt bằng test; chờ owner chạy một phiên A/B thật cho AC3); thêm preset mốc Opus 5.5 · medium |
@@ -107,6 +108,7 @@ claude.ai Artifact, runtime contract `0.2.96`.
 | D1 | **Có** đưa Voice Lab vào Artifact | Track ART-8.1 → 8.4. Voice Lab trong Artifact dùng **Claude**. ART-1 cập nhật quy tắc Gemini-only (xem bên dưới) |
 | D2 | Mỗi tác giả một Artifact riêng; đồng đội tự clone | Gói clone + tem phiên bản (ART-4); kiểm tra bằng tài khoản thứ hai |
 | D3 | Skill sửa trong repo rồi build lại; Artifact chỉ đọc | Style hệ thống trong bundle là read-only và được bảo vệ |
+| D3b | (2026-12-03) Vòng học đề xuất **bản vá style có duyệt**; được dùng thử trong Artifact; style được bảo vệ chỉ đổi qua repo; Streamlit chặn ghi style `is_protected` và thêm bước xem diff | ART-5.1 |
 | D4 | Bảng model phương án Cân bằng | Khối `claude:` (mục 2.3); giữ nguyên sau ART-6.2 (`docs/2026-11-15-adr-claude-model-table.md`) |
 | D5 | Không làm Gmail (đổi ngày 2026-11-15), không có dictation | ART-7 tải `final_blog.md` và `run_log.md`; bỏ dictation |
 | D6 | Mã nguồn ở `artifact/` trong repo | — |
@@ -256,6 +258,7 @@ Nguồn lực: một agent build (Claude Code) và owner (duyệt, nghiệm thu,
 | T3 | ART-3 | **MVP:** viết blog trên claude.ai | Vertical slice |
 | T4 | ART-4 | Lịch sử run, xuất zip, gói clone cho đồng đội | Build |
 | T5 | ART-5 | Bản cuối và learning loop | Build |
+| T5b | ART-5.1 | Bản vá style có duyệt từ vòng học, dùng thử và đưa vào repo | Build |
 | T6a | ART-6.1 | Công cụ chỉnh model và A/B | Build |
 | T6b | ART-6.2 | Bảng model chốt bằng dữ liệu thật | **Owner chờ dữ liệu nhiều ngày**, chạy cùng lúc với T7–T8 |
 | T7 | ART-7 | Tải final_blog.md và run_log.md | Build |
@@ -276,11 +279,12 @@ Nguồn lực: một agent build (Claude Code) và owner (duyệt, nghiệm thu,
 | ART-3 | MVP vertical slice | T3 | Agent | Owner | DONE (owner xác nhận 2026-11-14) |
 | ART-4 | Lưu trữ, xuất file, gói clone | T4 | Agent | Owner | PENDING (AC3, AC4, AC5 đạt; AC1 một phần; AC2 để sau theo quyết định owner) |
 | ART-5 | Bản cuối và learning loop | T5 | Agent | Owner | DONE (owner chạy vòng học thật 2026-11-15) |
+| ART-5.1 | Bản vá style có duyệt | T5b | Agent | Owner | ON-GOING (AC1–AC3 đạt bằng test; chờ owner chạy một vòng thật cho AC4) |
 | ART-6.1 | Cấu hình model và A/B | T6a | Agent | Owner | DONE (owner chạy phiên A/B thật 2026-11-15) |
 | ART-6.2 | Đánh giá A/B, chốt bảng model | T6b | Owner | Owner | CLOSED (owner đóng 2026-11-15 với 1 cặp A/B; giữ bảng Cân bằng, xem ADR) |
 | ART-7 | Tải final_blog.md và run_log.md | T7 | Agent | Owner | ON-GOING (AC1, AC2, AC4 đạt bằng test; chờ owner tải thật cho AC3) |
-| ART-8.1 | Core Voice Lab JS | T8a | Agent | Owner | ON-GOING (AC1–AC5 đạt bằng test; chờ owner duyệt) |
-| ART-8.2 | Voice Lab: phân tích và evidence | T8b | Agent | Owner | BACKLOG |
+| ART-8.1 | Core Voice Lab JS | T8a | Agent | Owner | DONE (owner duyệt 2026-12-03) |
+| ART-8.2 | Voice Lab: phân tích và evidence | T8b | Agent | Owner | ON-GOING |
 | ART-8.3 | Voice Lab: phỏng vấn và A/B calibration | T8c | Agent | Owner | BACKLOG |
 | ART-8.4 | Voice Lab: compile, publish, sử dụng | T8d | Agent | Owner | BACKLOG |
 
@@ -447,6 +451,29 @@ Nguồn lực: một agent build (Claude Code) và owner (duyệt, nghiệm thu,
   - Kiểm thử giao diện: `db` giả chuyển sang `window.name` vì Chromium ghi `localStorage`/`sessionStorage` bất đồng bộ khiến test tải lại trang chập chờn; sửa hai race chờ chữ đang viết. Sáu lượt toàn bộ 27 kịch bản đều pass.
 - **Issue dự kiến:** 2.
 
+### ART-5.1 — Bản vá style có duyệt
+
+- **Bối cảnh:** sau ART-5, vòng học chỉ dừng ở báo cáo và gợi ý; Streamlit có nút "Nâng cấp Phong cách viết" nhưng model viết lại cả file YAML, có thể sửa mọi file khi bước lọc lỗi, ghi thẳng không cho xem diff, và không kiểm tra `is_protected`.
+- **Quyết định của owner (2026-12-03, D3b):** có dùng thử trong Artifact; style được bảo vệ vẫn được nhận bản vá nhưng chỉ đổi qua repo; sửa cả Streamlit.
+- **Phạm vi:**
+  - Hợp đồng chung `engine/style_patch.py` (nguồn chân lý cho Artifact và Streamlit): prompt, JSON Schema, luật kiểm tra từng thay đổi, cách áp tất định, zip bản vá, kênh đưa vào repo.
+  - Mỗi thay đổi chỉ chạm một giá trị chuỗi (`replace`, `add`, `remove`), có `before` để đối chiếu, có lý do và câu gợi ý làm căn cứ. Không sửa khóa gốc `name`, `output`, `input`, `version`; tối đa 20 thay đổi. Thay đổi sai bị loại kèm lý do, không bao giờ áp một phần.
+  - Artifact: nút "Đề xuất cập nhật style" (stage mới `learning.style_patch`, Opus 5.5 · medium); duyệt từng thay đổi bằng ô tích; lưu bản vá tại `data/users/<id>/blog/patches/<id>`; tải zip; chọn bản vá ở ô "Bản vá dùng thử" để chạy với style gốc + bản vá. Bản vá đã vào repo (hash khớp bundle) tự ẩn; bản lỗi thời không dùng được.
+  - `artifact/apply_style_patch.py <zip>`: từ chối khi skill trong repo đã đổi, thay đổi không còn hợp lệ hoặc hash không khớp; ghi bằng transaction staging (áp được cả style được bảo vệ vì đây là kênh repo).
+  - Streamlit: bỏ `apply_style_upgrade`; thay bằng đề xuất → tích chọn → xem diff → lưu (style thường) hoặc chỉ tải zip (style được bảo vệ).
+- **AC:**
+  - ART-5.1-AC1: bản vá chỉ chứa thay đổi hợp lệ trên skill gốc; thay đổi sai bị loại kèm lý do.
+  - ART-5.1-AC2: không thay đổi nào được áp hoặc lưu khi chưa tích chọn.
+  - ART-5.1-AC3: script từ chối bản vá cũ hoặc sai hợp đồng; bản dùng thử cho prompt giống hệt prompt sau khi bản vá vào repo.
+  - ART-5.1-AC4: một vòng thật: học → duyệt → tải zip → áp vào repo → publish → lần chạy mới dùng style đã cập nhật.
+- **Kết quả (2026-12-03):**
+  - Mã: `engine/style_patch.py`, `artifact/apply_style_patch.py`, `style_manager.save_style_files` (nhiều file trong một transaction; `save_style_file` gọi qua nó), `artifact/src/core/pyyaml.js` (port emitter `yaml.safe_dump` và `stable_skill_hash`), `artifact/src/core/style_patch.js`, `artifact/src/ui/patch_panel.js`, `artifact/src/ui/dom.js`; validator JSON Schema chuyển từ `src/vl/` sang `src/core/schema.js` để core dùng chung. Bundle thêm `style_patch`, `float_paths` của từng skill (JSON làm mất dạng `3.0`) và dữ liệu skill learning.
+  - AC1: 18 trường hợp review (mọi mã lỗi, trùng vị trí, quá giới hạn) khớp golden Python; Playwright: thay đổi chạm khóa bảo vệ không tích được.
+  - AC2: Playwright và Streamlit AppTest: chưa chọn thì nút lưu khóa, không dựng bản vá; Streamlit với style được bảo vệ chỉ có nút tải zip, không có nút lưu.
+  - AC3: `tests/test_style_patch.py` (base đổi, hash sai, YAML trong zip khác dữ liệu, đường dẫn lạ, áp lần hai); zip do trang tạo được `apply_patch_to_repo` kiểm tra đạt (dry-run) ngay trong test Playwright; YAML dựng lại bằng JS khớp từng byte với PyYAML trên cả 32 file skill và bộ chuỗi khó, nên prompt của lần chạy thử khớp prompt sau khi vào repo (golden).
+  - Ghi chú: file YAML trong repo được ghi lại bằng `dump_repo_yaml` (chuỗi dài viết dạng `>`), đọc lại phải ra đúng dữ liệu. Lần vá đầu tiên của một file sẽ đổi định dạng (mất dòng trống giữa các khối); nội dung không đổi.
+- **Issue dự kiến:** 2.
+
 ### ART-6.1 — Cấu hình model và công cụ A/B
 
 - **Phạm vi:**
@@ -610,7 +637,8 @@ Sau mỗi chặng có code, báo cáo theo AGENTS §9: test pass/fail, có gọi
 | R7 | Lưu đệm trả lại kết quả cũ | — | `cache: false` |
 | R8 | Hết quota, `rate_limited`, người xem từ chối consent | 7 | Chạy từng bước; dừng khi lỗi; không tự thử lại |
 | R9 | Lộ dữ liệu cá nhân khi lỡ chia sẻ Artifact | 17 | Mọi dữ liệu trong `data/users/<id>/`; không khai báo quy tắc mở rộng; kiểm tra ở cấp quyền thấp hơn |
-| R10 | Hai nguồn chân lý cho style | 11 | D3a: mỗi style chỉ ở một nơi; chuyển vào repo bằng zip |
+| R10 | Hai nguồn chân lý cho style | 11 | D3a: mỗi style chỉ ở một nơi; chuyển vào repo bằng zip. D3b: bản vá dùng thử chỉ là phần chênh so với một `base_hash`, tự ẩn khi đã vào repo và bị khóa khi lỗi thời |
+| R10b | Model viết lại cả file YAML làm rơi nội dung (Streamlit cũ) | 11 | ART-5.1: chỉ thay đổi từng giá trị chuỗi có `before`, áp tất định, xem diff trước khi lưu |
 | R11 | Ngoại lệ Voice Lab bị hiểu rộng ra | Skill kiến trúc | O-02 ghi rõ phạm vi: chỉ Artifact; Python giữ Gemini |
 | R12 | Kiến thức giữa các mode nhiễm chéo | 13 | Gắn nhãn mode/style |
 | R13 | Prompt injection trong ghi chú hoặc mẫu văn | — | Giữ câu "dữ liệu không đáng tin" trong prompt |
