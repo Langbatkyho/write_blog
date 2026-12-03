@@ -157,6 +157,39 @@ li.patch-change.rejected { opacity: 0.75; border-style: dashed; }
 .patch-path { font-family: var(--font-data); font-size: 0.78rem; overflow-wrap: anywhere; }
 .patch-diff { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: start; }
 .patch-diff pre.text { margin: 0; max-height: 220px; font-size: 0.85rem; }
+.bad-text { color: var(--bad); }
+.view-switch { max-width: 360px; }
+.vl-intro { display: grid; gap: 6px; }
+ol.vl-samples { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+li.vl-sample { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.vl-sample-head { flex-wrap: nowrap; }
+.vl-sample-head .vl-sample-name { flex: 1; min-width: 0; }
+.vl-file { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; font-weight: 500; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); padding: 4px 10px; font-size: 0.82rem; }
+.vl-file:has(input:disabled) { opacity: 0.45; cursor: not-allowed; }
+.vl-file input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.vl-file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.vl-overview { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; font-family: var(--font-data); font-size: 0.8rem; color: var(--muted); }
+ul.vl-warnings { margin: 0; padding-left: 18px; color: var(--warn); font-size: 0.9rem; }
+.vl-error { border: 1px solid var(--bad); color: var(--bad); border-radius: 10px; padding: 10px 12px; }
+ol.vl-dims { margin: 0; padding: 0; list-style: none; display: grid; gap: 12px; }
+li.vl-dim { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
+li.vl-dim h3 { margin: 0; font-size: 1rem; }
+.vl-dim-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; align-items: baseline; }
+.vl-dim-head .h-meta { display: flex; gap: 10px; font-family: var(--font-data); font-size: 0.75rem; color: var(--muted); }
+.vl-dim-head .warn { color: var(--warn); }
+li.vl-dim > p { margin: 0; }
+ul.vl-claims { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+li.vl-claim { display: grid; gap: 4px; border-left: 3px solid var(--accent); padding: 4px 0 4px 10px; min-width: 0; }
+li.vl-claim.rejected { border-left-color: var(--line); opacity: 0.6; }
+li.vl-claim.rejected blockquote, li.vl-claim.rejected p { text-decoration: line-through; }
+li.vl-claim blockquote { margin: 0; font-style: italic; overflow-wrap: anywhere; white-space: pre-wrap; }
+li.vl-claim p { margin: 0; font-size: 0.92rem; }
+.vl-claim-foot { justify-content: space-between; }
+.vl-model-rejected summary { font-size: 0.85rem; color: var(--muted); cursor: pointer; }
+.vl-model-rejected ul { margin: 6px 0 0; padding-left: 18px; font-size: 0.85rem; overflow-wrap: anywhere; }
+ul.vl-telemetry { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-family: var(--font-data); font-size: 0.75rem; color: var(--muted); }
+ul.vl-telemetry li { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+ul.vl-telemetry .ok { color: var(--ok); } ul.vl-telemetry .bad { color: var(--bad); } ul.vl-telemetry .warn { color: var(--warn); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 
@@ -173,8 +206,76 @@ li.patch-change.rejected { opacity: 0.75; border-style: dashed; }
     </div>
   </header>
   <div class="banner" id="banner" role="alert" hidden></div>
+  <div class="segmented view-switch" role="group" aria-label="Khu vực">
+    <button type="button" id="view-write" data-view="write" aria-pressed="true">Viết bài</button>
+    <button type="button" id="view-voicelab" data-view="voicelab" aria-pressed="false">Voice Lab</button>
+  </div>
 
-  <div class="columns">
+  <div class="columns" id="voicelab-view" hidden>
+    <div class="left">
+      <section class="panel" aria-labelledby="vl-title">
+        <div class="vl-intro">
+          <h2 id="vl-title">Voice Lab · hồ sơ giọng văn</h2>
+          <p class="hint">Đưa vài bài bạn đã viết (nên từ 3 mẫu). Claude đọc và rút ra giọng văn của bạn theo 12 chiều, mỗi nhận định kèm câu trích nguyên văn. Hồ sơ luôn là bản nháp; chưa dùng để viết bài.</p>
+        </div>
+        <div class="field">
+          <label for="vl-name">Tên hồ sơ</label>
+          <input type="text" id="vl-name" autocomplete="off" placeholder="Ví dụ: Giọng chiêm nghiệm 2026">
+        </div>
+        <div class="field">
+          <label for="vl-mode">Dùng cho chế độ</label>
+          <select id="vl-mode"><option value="deep">Deep · bài dài</option><option value="moment">Moment · bài ngắn</option></select>
+        </div>
+        <div class="field">
+          <span class="label">Mẫu văn</span>
+          <ol class="vl-samples" id="vl-samples"></ol>
+          <div class="row">
+            <button type="button" class="small" id="vl-add">Thêm mẫu</button>
+            <label class="small vl-file" for="vl-files">Đọc file .md/.txt<input type="file" id="vl-files" accept=".md,.markdown,.txt,text/markdown,text/plain" multiple></label>
+          </div>
+          <span class="hint">File được đọc ngay trong trình duyệt. Tối đa 10 mẫu, mỗi file tối đa 200 KB.</span>
+        </div>
+        <p class="hint" id="vl-summary" aria-live="polite"></p>
+        <p class="hint" id="vl-summary-warn"></p>
+        <div class="row">
+          <button type="button" class="primary" id="vl-analyze">Phân tích bằng Claude</button>
+          <button type="button" class="ghost" id="vl-stop" hidden>Dừng</button>
+          <button type="button" class="ghost" id="vl-save">Lưu nháp</button>
+        </div>
+        <p class="hint" id="vl-note" aria-live="polite"></p>
+      </section>
+      <section class="panel" aria-labelledby="vl-drafts-title">
+        <div class="row" style="justify-content:space-between">
+          <h2 id="vl-drafts-title">Hồ sơ của bạn</h2>
+          <div class="row">
+            <button type="button" class="small" id="vl-new">Hồ sơ mới</button>
+            <button type="button" class="small" id="vl-reload">Tải lại</button>
+          </div>
+        </div>
+        <p class="hint" id="vl-drafts-note" aria-live="polite"></p>
+        <ul class="history" id="vl-drafts"></ul>
+      </section>
+    </div>
+    <div class="panel" style="gap:14px">
+      <h2>Duyệt evidence</h2>
+      <p class="vl-error" id="vl-error" role="alert" hidden></p>
+      <p class="hint" id="vl-empty">Chưa phân tích. Kết quả sẽ hiện ở đây: mỗi chiều giọng văn kèm các câu trích nguyên văn từ mẫu của bạn.</p>
+      <div id="vl-review" hidden style="display:grid;gap:14px">
+        <div class="vl-overview" id="vl-overview"></div>
+        <p class="hint warn-text" id="vl-stale" hidden>Mẫu đã đổi sau lần phân tích này. Evidence dưới đây vẫn theo bộ mẫu cũ; hãy phân tích lại nếu muốn cập nhật.</p>
+        <ul class="vl-warnings" id="vl-warnings"></ul>
+        <p class="hint">Bấm "Loại" với câu trích không đúng giọng bạn. Chiều có evidence bị loại được tính lại confidence; lựa chọn được lưu ngay. Bước phỏng vấn và hiệu chỉnh (ART-8.3) sẽ dùng hồ sơ này.</p>
+        <ol class="vl-dims" id="vl-dimensions"></ol>
+        <p class="hint" id="vl-missing" hidden></p>
+        <details>
+          <summary>Các lần gọi Claude</summary>
+          <ul class="vl-telemetry" id="vl-telemetry"></ul>
+        </details>
+      </div>
+    </div>
+  </div>
+
+  <div class="columns" id="write-view">
     <div class="left">
     <form class="panel" id="form" novalidate>
       <div class="field">

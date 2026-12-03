@@ -24,6 +24,7 @@ import { newRunId, restoreRun } from "../core/run_record.js";
 import { bundleWithPatch } from "../core/style_patch.js";
 import { $, h } from "./dom.js";
 import { createPatchPanel } from "./patch_panel.js";
+import { createVoiceLabPanel } from "./voicelab_panel.js";
 
 const AGENTS = {
   story_architect: ["Câu chuyện", "Điều gì thật sự đã xảy ra?"],
@@ -102,6 +103,8 @@ const state = {
   abMessage: "",
   abRenderedKey: null,
 };
+
+const voicelab = createVoiceLabPanel({ state, renderAll, dbErrorText, formatWhen, activeModels });
 
 const patches = createPatchPanel({
   state,
@@ -383,6 +386,19 @@ function renderAll() {
   updateControls();
   renderAb();
   patches.render();
+  voicelab.render();
+  renderView();
+}
+
+/** Chuyển giữa "Viết bài" và "Voice Lab"; không chuyển khi đang chạy. */
+function renderView() {
+  const view = state.view || "write";
+  $("write-view").hidden = view !== "write";
+  $("voicelab-view").hidden = view !== "voicelab";
+  for (const button of document.querySelectorAll("[data-view]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.view === view));
+    button.disabled = state.busy && button.dataset.view !== view;
+  }
 }
 
 // --- Chạy -------------------------------------------------------------------
@@ -1379,6 +1395,7 @@ async function connectClaude() {
     loadSettings();
     loadAbSessions();
     patches.load();
+    voicelab.load();
     return;
   }
   const [sample, downloads, db, user] = await Promise.all(["sample", "downloads", "db", "user"].map((name) => window.claude.use(name)));
@@ -1401,6 +1418,7 @@ async function connectClaude() {
   loadSettings();
   loadAbSessions();
   patches.load();
+  voicelab.load();
 }
 
 function boot() {
@@ -1471,6 +1489,14 @@ function boot() {
     patches.render();
   });
   patches.bind();
+  voicelab.bind();
+  for (const button of document.querySelectorAll("[data-view]")) {
+    button.addEventListener("click", () => {
+      if (state.busy) return;
+      state.view = button.dataset.view;
+      renderView();
+    });
+  }
   $("download-learning").addEventListener("click", downloadLearning);
   $("download-zip").addEventListener("click", downloadZip);
   $("download-final").addEventListener("click", downloadFinalBlog);

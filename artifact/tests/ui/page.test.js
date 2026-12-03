@@ -103,6 +103,12 @@ function fakeClaude(config) {
       const text = "```json\n" + JSON.stringify(cfg.patchProposal || { summary: "Không có gì.", changes: [] }) + "\n```";
       return { text, truncated: false, modelTierApplied: options.modelTier, modelApplied: options.model };
     }
+    if (prompt.startsWith("VAI TRÒ\nBạn là chuyên gia phân tích phong cách viết tiếng Việt")) {
+      window.__calls.push({ id: "vl_analysis", model: options.model, effort: options.effort, tier: options.modelTier });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      const text = cfg.vlInvalid ? "Xin lỗi, đây không phải JSON." : JSON.stringify(cfg.vlPayload);
+      return { text, truncated: false, modelTierApplied: options.modelTier, modelApplied: options.model };
+    }
     // Learning prompt chứa YAML của workflow (có "- id: ..."), nên nhận diện nó trước.
     const id = prompt.startsWith("Bạn đang chạy learning loop")
       ? "editorial_learning"
@@ -912,6 +918,140 @@ test("bản vá style: bản đã vào repo tự ẩn, bản lỗi thời không
   assert.ok(await page.isDisabled("[data-patch-zip]"));
   await page.selectOption("#style", "va-natural");
   assert.ok(await page.isHidden("#style-patch-field"), "bản lỗi thời không có trong ô dùng thử");
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+// --- ART-8.2: Voice Lab bước 1–2 ------------------------------------------------
+
+const VL_SAMPLES = [
+  "Sáng nay mưa phùn. Mình pha một ấm trà, ngồi nhìn hiên nhà ướt.\nKhông vội gì cả.",
+  "Chiều đi bộ qua chợ, mùi rau thơm và tiếng rao lẫn vào nhau. Mình chậm lại một nhịp.",
+  "Tối ngồi viết vài dòng. Mình hỏi: hôm nay mình có thật sự ở đây không?",
+];
+
+function vlPayload() {
+  return {
+    dna: {
+      tone: { description: "Điềm tĩnh, tự sự nhẹ nhàng.", strength: 0.7, do: ["Giữ nhịp chậm"], avoid: ["Giọng hô hào"] },
+      sensory_density: { description: "Nhiều chi tiết giác quan đời thường.", strength: 0.8, do: ["Tả mùi, âm thanh"], avoid: [] },
+    },
+    evidence: [
+      { sample_id: "sample_1", dimension: "tone", claim: "Câu ngắn, bình thản.", exact_quote: "Không vội gì cả.", stance: "support" },
+      { sample_id: "sample_3", dimension: "tone", claim: "Tự hỏi nội tâm.", exact_quote: "hôm nay mình có thật sự ở đây không?", stance: "support" },
+      { sample_id: "sample_2", dimension: "sensory_density", claim: "Kết hợp mùi và âm thanh.", exact_quote: "mùi rau thơm và tiếng rao lẫn vào nhau", stance: "support" },
+      { sample_id: "sample_2", dimension: "tone", claim: "Quote bịa.", exact_quote: "Câu này không có trong mẫu.", stance: "support" },
+    ],
+    warnings: [],
+  };
+}
+
+async function openVoiceLab(config) {
+  const opened = await openPage(config);
+  await opened.page.click("#view-voicelab");
+  await opened.page.waitForFunction(() => !document.getElementById("voicelab-view").hidden);
+  return opened;
+}
+
+async function fillVlSamples(page) {
+  await page.fill("#vl-name", "Giọng chậm");
+  for (let i = 0; i < VL_SAMPLES.length; i += 1) {
+    if (i) await page.click("#vl-add");
+    await page.locator(".vl-sample-text").nth(i).fill(VL_SAMPLES[i]);
+  }
+}
+
+test("Voice Lab: dán mẫu, phân tích, loại evidence, lưu vào data/users/<id>/voicelab", { skip }, async () => {
+  const { context, page, errors } = await openVoiceLab({ vlPayload: vlPayload() });
+  assert.ok(await page.isHidden("#write-view"));
+  assert.ok(await page.isDisabled("#vl-analyze"), "chưa có mẫu thì không phân tích");
+  assert.match(await page.textContent("#vl-summary-warn"), /ít nhất một mẫu/);
+  await fillVlSamples(page);
+  assert.match(await page.textContent("#vl-summary"), /3 mẫu dùng được .* 1 lần gọi Claude \(một lượt\)/);
+  await page.click("#vl-analyze");
+  await page.waitForFunction(() => !document.getElementById("vl-review").hidden);
+  const calls = (await page.evaluate(() => window.__calls)).filter((c) => c.id === "vl_analysis");
+  const expected = bundle.models.voice_lab.vl_analysis;
+  assert.deepEqual(calls.map((c) => [c.model, c.effort]), [[expected.model, expected.effort]]);
+  assert.match(await page.textContent("#vl-overview"), /Bản nháp/);
+  assert.match(await page.textContent("#vl-overview"), /3 evidence giữ lại/);
+  assert.match(await page.textContent("#vl-warnings"), /Đã loại 1 evidence không hợp lệ/);
+  const tone = page.locator('[data-vl-dim="tone"]');
+  assert.equal(await tone.locator(".vl-claim").count(), 2);
+  assert.match(await tone.locator(".vl-model-rejected summary").textContent(), /1 evidence bị hệ thống loại/);
+  assert.equal(await page.locator('[data-vl-dim="humor"]').count(), 0, "chiều rỗng không thành thẻ");
+  assert.match(await page.textContent("#vl-missing"), /Chưa đủ evidence \(10 chiều\): .*Sự hài hước/);
+  const before = await tone.locator(".vl-dim-head .h-meta").textContent();
+  await noHorizontalScroll(page);
+  await shot(page, "voicelab-review-1280-light");
+
+  await tone.locator("[data-vl-toggle]").first().click();
+  assert.match(await page.textContent("#vl-overview"), /2 evidence giữ lại · 1 bạn đã loại/);
+  assert.equal(await tone.locator("[data-vl-toggle]").first().textContent(), "Khôi phục");
+  assert.notEqual(await tone.locator(".vl-dim-head .h-meta").textContent(), before, "chiều có evidence bị loại được tính lại confidence");
+
+  // Dữ liệu nằm dưới data/users/<id>/voicelab; hồ sơ là bản nháp, giữ lựa chọn loại evidence.
+  await page.waitForFunction(async () => {
+    const db = await window.claude.use("db");
+    const snap = await db.doc("data/users/u_test_owner/voicelab").collection("drafts").get();
+    return snap.docs.length === 1 && snap.docs[0].data().rejected_ids.length === 1;
+  });
+  const stored = await page.evaluate(async () => {
+    const db = await window.claude.use("db");
+    const drafts = await db.doc("data/users/u_test_owner/voicelab").collection("drafts").get();
+    const draft = drafts.docs[0].data();
+    const samples = await db.doc(`data/users/u_test_owner/voicelab/drafts/${draft.id}`).collection("samples").get();
+    return { draft, samples: samples.docs.map((d) => d.data()) };
+  });
+  assert.equal(stored.draft.name, "Giọng chậm");
+  assert.equal(stored.draft.analysis.profile.status, "draft");
+  assert.equal(stored.draft.analysis.profile.is_draft, true);
+  assert.equal(stored.samples.length, 3);
+  assert.equal(stored.samples[2].text, VL_SAMPLES[2]);
+
+  await page.reload();
+  await ready(page);
+  await page.click("#view-voicelab");
+  await page.waitForFunction(() => document.querySelectorAll("#vl-drafts > li").length === 1);
+  assert.match(await page.textContent("#vl-drafts"), /Giọng chậm/);
+  await page.click("[data-vl-draft]");
+  await page.waitForFunction(() => !document.getElementById("vl-review").hidden);
+  assert.match(await page.textContent("#vl-overview"), /1 bạn đã loại/);
+  assert.equal(await page.inputValue(".vl-sample-text >> nth=1"), VL_SAMPLES[1]);
+  assert.ok(await page.isHidden("#vl-stale"));
+  await page.locator(".vl-sample-text").nth(1).fill(VL_SAMPLES[1] + " Thêm.");
+  await page.waitForFunction(() => !document.getElementById("vl-stale").hidden);
+  assert.deepEqual(errors, []);
+  await context.close();
+});
+
+test("Voice Lab: đọc file .md/.txt; JSON lỗi không tạo DNA, hồ sơ vẫn nháp", { skip }, async () => {
+  const { context, page, errors } = await openVoiceLab({ vlInvalid: true });
+  await page.setInputFiles("#vl-files", [
+    { name: "bai-1.md", mimeType: "text/markdown", buffer: Buffer.from("\uFEFF" + VL_SAMPLES[0]) },
+    { name: "bai-2.txt", mimeType: "text/plain", buffer: Buffer.from(VL_SAMPLES[1]) },
+    { name: "anh.png", mimeType: "image/png", buffer: Buffer.from("x") },
+  ]);
+  assert.equal(await page.locator(".vl-sample").count(), 2);
+  assert.equal(await page.inputValue(".vl-sample-name >> nth=0"), "bai-1");
+  assert.equal(await page.inputValue(".vl-sample-text >> nth=0"), VL_SAMPLES[0], "bỏ BOM");
+  assert.match(await page.textContent("#vl-note"), /anh\.png \(chỉ nhận \.md\/\.txt\)/);
+  assert.match(await page.textContent("#vl-summary-warn"), /Nên có ít nhất 3 mẫu/);
+  await page.click("#vl-analyze");
+  await page.waitForFunction(() => !document.getElementById("vl-error").hidden);
+  assert.match(await page.textContent("#vl-error"), /invalid_model_output.*Chưa có hồ sơ giọng văn nào được tạo/);
+  assert.ok(await page.isHidden("#vl-review"));
+  const draft = await page.evaluate(async () => {
+    const db = await window.claude.use("db");
+    const snap = await db.doc("data/users/u_test_owner/voicelab").collection("drafts").get();
+    return snap.docs[0].data();
+  });
+  assert.equal(draft.analysis, null);
+  assert.equal(draft.status, "draft");
+  assert.deepEqual([draft.last_error.code, draft.last_error.api_called], ["invalid_model_output", true]);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await noHorizontalScroll(page);
+  await shot(page, "voicelab-error-390-light");
   assert.deepEqual(errors, []);
   await context.close();
 });

@@ -1,5 +1,12 @@
 # Lịch sử Thay đổi (Changelog)
 
+## ART-8.2: Voice Lab phân tích và duyệt evidence trên Claude Artifact (2026-12-03)
+
+- Trang có nút chuyển "Viết bài | Voice Lab". Nhập tối đa 10 mẫu bằng cách dán hoặc đọc file `.md`/`.txt` ngay trong trình duyệt; tóm tắt số mẫu, số từ, số lần gọi Claude dự kiến.
+- Phân tích bằng lõi ART-8.1 (`vl_analysis`, `vl_synthesis` khi chia lô); màn duyệt evidence theo 12 chiều, nút "Loại"/"Khôi phục" lưu ngay, chiều bị đổi được tính lại confidence (`src/vl/review.js`).
+- Lưu hồ sơ nháp tại `data/users/<uid>/voicelab/drafts/<id>`, mẫu tại `.../samples/sNN`. JSON lỗi hoặc sai schema: hiện lỗi, giữ hồ sơ nháp, không tạo DNA.
+- Test: 3 test JS, 2 kịch bản Playwright. Kiểm chứng: 159 test JS/UI pass; Python 191 pass, 2 test lỗi có sẵn về đường dẫn kiểu Windows.
+
 ## ART-5.1: bản vá style có duyệt từ vòng học (2026-12-03)
 
 - Hợp đồng chung `engine/style_patch.py`: model chỉ đề xuất thay đổi nhỏ trên giá trị chuỗi (có `before`, lý do, căn cứ); code kiểm tra từng thay đổi, loại thay đổi sai kèm lý do, áp tất định; zip bản vá; `artifact/apply_style_patch.py` đưa vào repo (kiểm hash, transaction staging). `style_manager.save_style_files` ghi nhiều file trong một transaction.

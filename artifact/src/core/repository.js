@@ -10,8 +10,10 @@
 //   data/users/<uid>/blog/ab/<abId>                           một phiên so sánh A/B
 //   data/users/<uid>/blog/patches/<patchId>                   một bản vá style đã duyệt (ART-5.1)
 //   data/users/<uid>/settings                                 cấu hình model riêng của người dùng
+//   data/users/<uid>/voicelab/drafts/<draftId>                hồ sơ giọng văn nháp (ART-8.2)
+//   data/users/<uid>/voicelab/drafts/<draftId>/samples/<sNN>  một mẫu văn của hồ sơ nháp
 // Vùng data/users/<uid>/ là riêng tư với từng người xem, kể cả với chủ Artifact.
-import { newRunId, serializeRunDoc, serializeStageDoc } from "./run_record.js";
+import { newRunId, serializeRunDoc, serializeStageDoc, utcStamp } from "./run_record.js";
 
 export const MAX_DOC_BYTES = 256 * 1024;
 
@@ -21,6 +23,12 @@ export class RepositoryError extends Error {
     this.name = "RepositoryError";
     this.code = code;
   }
+}
+
+function defaultHex(length) {
+  const bytes = new Uint8Array(Math.ceil(length / 2));
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("").slice(0, length);
 }
 
 function checkSize(what, doc) {
@@ -39,6 +47,7 @@ export function createRunRepository({ db, userId, randomHex, clock = () => new D
   const abSessions = blog.collection("ab");
   const patches = blog.collection("patches");
   const settingsDoc = db.doc(`data/users/${userId}/settings`);
+  const voiceDrafts = db.doc(`data/users/${userId}/voicelab`).collection("drafts");
   // Mọi lệnh ghi đi qua một hàng đợi: không bao giờ có hai lệnh ghi chồng nhau.
   let queue = Promise.resolve();
   const enqueue = (task) => {
@@ -164,6 +173,56 @@ export function createRunRepository({ db, userId, randomHex, clock = () => new D
     async listStylePatches(limit = 50) {
       const snapshot = await patches.orderBy("created_at", "desc").limit(limit).get();
       return snapshot.docs.map((doc) => doc.data());
+    },
+
+    /** Tạo hồ sơ Voice Lab nháp với ID chưa tồn tại; gán draft.id. */
+    createVoiceDraft(draft) {
+      return enqueue(async () => {
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const id = `vl_${utcStamp(clock())}_${(randomHex || defaultHex)(4)}`;
+          const ref = voiceDrafts.doc(id);
+          if ((await ref.get()).exists) continue;
+          draft.id = id;
+          checkSize("Hồ sơ Voice Lab", draft);
+          await ref.set(draft);
+          return id;
+        }
+        throw new RepositoryError("Không tạo được ID hồ sơ Voice Lab chưa dùng sau 5 lần thử.", "id_collision");
+      });
+    },
+
+    /** Ghi đè document hồ sơ nháp (mẫu văn lưu riêng). */
+    saveVoiceDraft(draft) {
+      return enqueue(async () => {
+        checkSize("Hồ sơ Voice Lab", draft);
+        await voiceDrafts.doc(draft.id).set(draft);
+      });
+    },
+
+    /** Ghi các mẫu văn của hồ sơ (s01, s02…) và xóa mẫu thừa của lần lưu trước. */
+    saveVoiceSamples(draftId, samples) {
+      return enqueue(async () => {
+        const collection = voiceDrafts.doc(draftId).collection("samples");
+        const docs = samples.map((sample, index) => ({ index, name: sample.name || "", text: sample.text || "" }));
+        docs.forEach((doc) => checkSize(`Mẫu ${doc.index + 1}`, doc));
+        for (const doc of docs) await collection.doc(`s${String(doc.index + 1).padStart(2, "0")}`).set(doc);
+        const existing = await collection.get();
+        for (const snap of existing.docs) if (snap.data().index >= docs.length) await collection.doc(snap.id).delete();
+      });
+    },
+
+    /** Các hồ sơ nháp, mới sửa nhất trước. */
+    async listVoiceDrafts(limit = 30) {
+      const snapshot = await voiceDrafts.orderBy("updated_at", "desc").limit(limit).get();
+      return snapshot.docs.map((doc) => doc.data());
+    },
+
+    /** {draft, samples} của một hồ sơ nháp, hoặc null. */
+    async loadVoiceDraft(id) {
+      const snapshot = await voiceDrafts.doc(id).get();
+      if (!snapshot.exists) return null;
+      const samples = await voiceDrafts.doc(id).collection("samples").get();
+      return { draft: snapshot.data(), samples: samples.docs.map((doc) => doc.data()).sort((a, b) => a.index - b.index) };
     },
 
     /** Các lần chạy gần nhất, mới nhất trước. */

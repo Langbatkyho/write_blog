@@ -12,6 +12,7 @@
 | 1 | 2026-11-14 | Bản nháp đầu tiên; D1–D7 còn mở |
 | 2 | 2026-11-14 | Chốt D1–D7:<br>• Thêm track Voice Lab (ART-8.1 → 8.4)<br>• Thêm phạm vi team (D2)<br>• Gmail chuyển thành ART-7, bỏ dictation<br>• Model gọi theo tên<br>• Thêm bước cập nhật quy tắc Voice Lab vào ART-1<br>• Làm rõ D3 thành D3a |
 | 3 | 2026-11-14 | D2 đổi sang **mỗi tác giả một Artifact riêng**; đồng đội tự clone (publish lại bản build dưới tài khoản của họ):<br>• Bỏ thư viện style dùng chung và quy tắc `db` cho team<br>• Thư viện style (D3a) thành riêng của từng tác giả<br>• Thêm gói clone và tem phiên bản vào ART-4<br>• D3a được chốt; ART-8.4 sang BACKLOG<br>• Chỉ định tài khoản kiểm tra thứ hai cho ART-0 |
+| 3.14 | 2026-12-03 | Ghi kết quả ART-8.2 (AC2, AC3 đạt bằng test; chờ owner tạo một hồ sơ nháp thật cho AC1) |
 | 3.13 | 2026-12-03 | Thêm ART-5.1 (bản vá style có duyệt, quyết định D3b); owner duyệt ART-8.1; ART-8.2 bắt đầu |
 | 3.12 | 2026-11-15 | Owner đóng ART-6.2 (giữ bảng Cân bằng, ADR); ART-7 đổi từ Gmail sang tải `final_blog.md` và `run_log.md`; ghi kết quả ART-8.1 và ART-7 |
 | 3.11 | 2026-11-15 | ART-6.1 DONE (phiên A/B thật đạt); ghi cặp A/B thật đầu tiên cho ART-6.2 |
@@ -284,7 +285,7 @@ Nguồn lực: một agent build (Claude Code) và owner (duyệt, nghiệm thu,
 | ART-6.2 | Đánh giá A/B, chốt bảng model | T6b | Owner | Owner | CLOSED (owner đóng 2026-11-15 với 1 cặp A/B; giữ bảng Cân bằng, xem ADR) |
 | ART-7 | Tải final_blog.md và run_log.md | T7 | Agent | Owner | ON-GOING (AC1, AC2, AC4 đạt bằng test; chờ owner tải thật cho AC3) |
 | ART-8.1 | Core Voice Lab JS | T8a | Agent | Owner | DONE (owner duyệt 2026-12-03) |
-| ART-8.2 | Voice Lab: phân tích và evidence | T8b | Agent | Owner | ON-GOING |
+| ART-8.2 | Voice Lab: phân tích và evidence | T8b | Agent | Owner | ON-GOING (AC2, AC3 đạt bằng test; chờ owner phân tích mẫu văn thật cho AC1) |
 | ART-8.3 | Voice Lab: phỏng vấn và A/B calibration | T8c | Agent | Owner | BACKLOG |
 | ART-8.4 | Voice Lab: compile, publish, sử dụng | T8d | Agent | Owner | BACKLOG |
 
@@ -579,6 +580,15 @@ Nguồn lực: một agent build (Claude Code) và owner (duyệt, nghiệm thu,
   - ART-8.2-AC2: lỗi `invalid_json` hoặc sai schema → hiện lỗi, hồ sơ giữ nguyên trạng thái draft, không có DNA giả.
   - ART-8.2-AC3: mẫu văn và hồ sơ nháp nằm trong `data/users/<id>/voicelab/`; đọc ở cấp quyền thấp hơn không thấy.
 - **Issue dự kiến:** 2.
+- **Kết quả (2026-12-03):**
+  - Trang có nút chuyển "Viết bài | Voice Lab". Bước 1: tên hồ sơ, chế độ, tối đa 10 mẫu (dán, hoặc đọc nhiều file `.md`/`.txt` ≤ 200 KB ngay trong trình duyệt, bỏ BOM). Dòng tóm tắt cho biết số mẫu, số từ, số lần gọi Claude dự kiến (một lượt hay chia lô) và lý do chặn; dưới 3 mẫu thì cảnh báo.
+  - Phân tích dùng `analyzeSamples` của ART-8.1 (`vl_analysis`, chia lô thì thêm `vl_synthesis`) với bảng model đang áp dụng. Quote không nguyên văn bị hệ thống loại, hiện riêng kèm lý do.
+  - Bước 2 (duyệt evidence): mỗi chiều một thẻ với mô tả, độ mạnh, confidence và các câu trích; nút "Loại"/"Khôi phục" lưu ngay. Evidence bị loại chuyển sang `rejected_evidence` với lý do `user_rejected`; chỉ chiều bị đổi được tính lại confidence bằng công thức `build_voice_dna`; bản phân tích gốc giữ nguyên để khôi phục được (`src/vl/review.js`). Chiều chưa có evidence gom thành một dòng. Mẫu sửa sau lần phân tích thì có cảnh báo kết quả cũ.
+  - Lưu tại `data/users/<uid>/voicelab/drafts/<draftId>` (hồ sơ nháp, kết quả phân tích, `rejected_ids`, `last_error`) và `.../samples/sNN` (mỗi mẫu một document để không vượt 256 KiB).
+  - AC2: JSON lỗi hoặc sai schema → `last_error` được lưu và hiện; kết quả phân tích thành công trước đó (nếu có) giữ nguyên; không tạo DNA. Hồ sơ luôn `status: draft`, `is_draft: true`.
+  - AC3: đường dẫn nằm trong vùng riêng `data/users/<uid>/`, dùng quy tắc mặc định của `db` như run và cấu hình (mục 2.3): người khác mở Artifact không đọc được.
+  - Test: 3 test JS (`voicelab_review.test.js`), 2 kịch bản Playwright (dán mẫu → phân tích → loại → tải lại vẫn giữ; đọc file + JSON lỗi).
+  - Còn lại cho owner (AC1): phân tích 3–10 bài thật trên trang đã publish, loại thử một evidence, tải lại trang và kiểm hồ sơ còn nguyên.
 
 ### ART-8.3 — Voice Lab: phỏng vấn và A/B calibration (bước 3–4)
 
